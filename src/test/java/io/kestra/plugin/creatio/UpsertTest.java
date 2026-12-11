@@ -3,6 +3,7 @@ package io.kestra.plugin.creatio;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
@@ -164,8 +165,7 @@ class UpsertTest {
     }
 
     // unverified against Creatio docs: the docs only say that $metadata returns XML, the CSDL shape below is the OData 4 standard one
-    private void stubMetadata(String properties) {
-        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).willReturn(okXml("""
+    private static final String METADATA = """
             <?xml version="1.0" encoding="utf-8"?>
             <edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
               <edmx:DataServices>
@@ -175,7 +175,10 @@ class UpsertTest {
                   <EntityContainer Name="Container"><EntitySet Name="Contact" EntityType="Terrasoft.Configuration.Contact"/></EntityContainer>
                 </Schema>
               </edmx:DataServices>
-            </edmx:Edmx>""".formatted(properties))));
+            </edmx:Edmx>""";
+
+    private void stubMetadata(String properties) {
+        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).willReturn(okXml(METADATA.formatted(properties))));
     }
 
     private static ResponseDefinitionBuilder okXml(String body) {
@@ -226,6 +229,21 @@ class UpsertTest {
 
         verify(1, getRequestedFor(urlPathEqualTo("/0/odata/$metadata")));
         verify(2, getRequestedFor(urlPathEqualTo(CONTACT)));
+    }
+
+    @Test
+    void shouldRetryMetadataWhenThrottled(WireMockRuntimeInfo info) throws Exception {
+        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).inScenario("throttle").whenScenarioStateIs(Scenario.STARTED)
+            .willReturn(aResponse().withStatus(429)).willSetStateTo("ok"));
+        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).inScenario("throttle").whenScenarioStateIs("ok")
+            .willReturn(okXml(METADATA.formatted("<Property Name=\"UsrExternalId\" Type=\"Edm.String\"/>"))));
+        stubLookup("(UsrExternalId eq '" + TestSupport.GUID_1 + "')", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+
+        var output = upsert(info, List.of(Map.of("UsrExternalId", TestSupport.GUID_1)), "UsrExternalId").build().run(runContextFactory.of());
+
+        assertThat(output.getCreated(), is(1));
+        verify(2, getRequestedFor(urlPathEqualTo("/0/odata/$metadata")));
     }
 
     @Test

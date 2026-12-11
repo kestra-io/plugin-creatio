@@ -36,7 +36,10 @@ import java.util.Map;
         then sends a single `$batch`: `PATCH` for rows that match one record and `POST` for rows that match none.
 
         A row is reported as failed, never written, when a key field is missing or null, when its key matches more than one record, \
-        or when another row of the same chunk has the same key. Text keys are quoted; GUID and ISO-8601 date-time values are sent unquoted."""
+        or when another row of the same chunk has the same key.
+
+        Key values are formatted from the column types read once per run from `$metadata` (text quoted; GUID, date-time, date, boolean and numbers unquoted and validated). \
+        If `$metadata` cannot be read, the type is guessed from the value."""
 )
 @Plugin(
     examples = {

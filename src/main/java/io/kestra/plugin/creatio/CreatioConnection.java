@@ -202,7 +202,7 @@ final class CreatioConnection implements Closeable {
     private Map<String, String> streamMetadata(String entity) throws Exception {
         var uri = odataUri("$metadata", Map.of());
         var reauthenticated = false;
-        while (true) {
+        for (var attempt = 0; ; attempt++) {
             authenticate();
             var status = new AtomicInteger();
             var types = new AtomicReference<Map<String, String>>();
@@ -226,6 +226,12 @@ final class CreatioConnection implements Closeable {
                 reauthenticated = true;
                 accessToken = null;
                 cookies.clear();
+                continue;
+            }
+            if ((status.get() == 429 || status.get() == 503) && attempt < MAX_RETRIES) {
+                var delay = BACKOFF_MILLIS << attempt;
+                logger.warn("Creatio answered HTTP {}, retrying in {} ms", status.get(), delay);
+                sleep(delay);
                 continue;
             }
             if (failure.get() != null) {
