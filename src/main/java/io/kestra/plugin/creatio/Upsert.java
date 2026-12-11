@@ -132,7 +132,7 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
                 .created(session.created())
                 .updated(session.updated())
                 .failed(session.failed())
-                .failedRows(session.finish())
+                .failedRows(session.complete())
                 .build();
         }
     }
@@ -231,7 +231,7 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
 
     @Builder
     @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
+    public static class Output implements WriteOutput {
         @Schema(title = "Created records", description = """
             Number of records created.""")
         private final Integer created;

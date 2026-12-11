@@ -88,14 +88,14 @@ public class Update extends AbstractWriteTask implements RunnableTask<Update.Out
             return Output.builder()
                 .updated(session.updated())
                 .failed(session.failed())
-                .failedRows(session.finish())
+                .failedRows(session.complete())
                 .build();
         }
     }
 
     @Builder
     @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
+    public static class Output implements WriteOutput {
         @Schema(title = "Updated records", description = """
             Number of records updated.""")
         private final Integer updated;

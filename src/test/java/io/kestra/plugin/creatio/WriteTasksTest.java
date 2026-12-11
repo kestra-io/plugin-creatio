@@ -3,6 +3,7 @@ package io.kestra.plugin.creatio;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
@@ -76,6 +78,7 @@ class WriteTasksTest {
         assertThat(output.getFailed(), is(0));
         assertThat(output.getFailedRows(), nullValue());
         assertThat(output.getIds(), hasSize(250));
+        assertThat(output.finalState(), is(Optional.empty()));
         verify(3, postRequestedFor(urlPathEqualTo(BATCH))
             .withHeader("Authorization", equalTo("Bearer test-token"))
             .withHeader("Content-Type", containing("IEEE754Compatible=true"))
@@ -96,6 +99,7 @@ class WriteTasksTest {
         assertThat(failed, hasSize(1));
         assertThat(failed.getFirst().get("status"), is(400));
         assertThat(String.valueOf(failed.getFirst().get("error")), containsString("Field is invalid"));
+        assertThat(output.finalState(), is(Optional.of(State.Type.WARNING)));
         verify(postRequestedFor(urlPathEqualTo(BATCH)).withHeader("Prefer", equalTo("continue-on-error"))
             .withRequestBody(matchingJsonPath("$.requests[1].headers.Prefer", equalTo("continue-on-error"))));
     }
@@ -156,6 +160,7 @@ class WriteTasksTest {
 
         assertThat(output.getUpdated(), is(1));
         assertThat(output.getFailed(), is(1));
+        assertThat(output.finalState(), is(Optional.of(State.Type.WARNING)));
         assertThat(output.getFailedRows(), is(notNullValue()));
         verify(postRequestedFor(urlPathEqualTo(BATCH))
             .withRequestBody(matchingJsonPath("$.requests[0].method", equalTo("PATCH")))
@@ -177,6 +182,7 @@ class WriteTasksTest {
 
         assertThat(output.getDeleted(), is(1));
         assertThat(output.getFailed(), is(1));
+        assertThat(output.finalState(), is(Optional.of(State.Type.WARNING)));
         verify(postRequestedFor(urlPathEqualTo(BATCH))
             .withRequestBody(matchingJsonPath("$.requests[0].method", equalTo("DELETE")))
             .withRequestBody(matchingJsonPath("$.requests[1].url", equalTo("Contact(" + TestSupport.GUID_2 + ")"))));

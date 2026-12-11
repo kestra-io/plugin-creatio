@@ -18,7 +18,7 @@ Every task and trigger needs `baseUrl`, the URL of the Creatio instance. Keep cr
 - `odataPath` then defaults to `/0/ServiceModel/EntityDataService.svc`; set it only if your instance serves the service elsewhere.
 - `entity` stays the plain name (`Contact`); the plugin requests `ContactCollection`. A name that already ends with `Collection` is used as is.
 - Responses are Atom XML. Values are converted to the same types as with `V4` (numbers, booleans, `null`; `Edm.DateTime` values come back as ISO-8601 UTC strings such as `2026-01-01T10:00:00Z`). Entities fetched with `expand` are not part of the returned rows.
-- There is no `$batch`: `Create`, `Update`, `Delete` and `Upsert` send one request per row. `chunkSize` only groups the rows of the `Upsert` lookup and of `errorMode`, and `errorMode` applies per row (`CONTINUE` records the failed row and goes on, `FAIL` stops at the first failed row of the chunk and fails the task).
+- There is no `$batch`: `Create`, `Update`, `Delete` and `Upsert` send one request per row. `chunkSize` only groups the rows of the `Upsert` lookup and of `errorMode`, and `errorMode` applies per row (`CONTINUE` records the failed row, goes on and ends the task in `WARNING`, `FAIL` stops at the first failed row of the chunk and fails the task).
 - Write your own `filter` and `orderBy` in OData 3 syntax: `substringof('Acme', Name)` instead of `contains(Name, 'Acme')`, `Id eq guid'...'`, `ModifiedOn ge datetime'2026-01-01T00:00:00'`. The plugin generates these literals itself for `Upsert` lookups and for the trigger watermark.
 - Creatio does not document `$batch`, XML shapes, literals or OAuth for the OData 3 service. The plugin follows standard OData 3 behavior; these points are checked against a real instance by `CreatioODataV3IT` and may need adjusting. Lookup columns keep the names you pass (for example `AccountId`); the OData 3 naming is unverified.
 
@@ -30,7 +30,7 @@ All entity tasks take `entity`, the OData collection name (standard like `Contac
 - `Upsert`: takes `from` (inline rows or a `kestra://` ION file), `keyFields` and an optional `mapping` (source column to Creatio column). OData has no upsert by key, so each chunk does one `$filter` lookup, then a `$batch` with `PATCH` for existing records and `POST` for new ones. The column types are read once per run from `$metadata`, so text keys are quoted and GUID, date-time and numeric keys are not (without `$metadata`, the type is guessed from the value). Rows with a missing key, an ambiguous key or a duplicate key in the same chunk are reported as failed, never written.
 - `Create`, `Update`, `Delete`: write rows (`from`, with an `Id` per row for `Update`) or `ids` (`Delete`) through `$batch` (one request per row with `V3`).
 
-Write tasks share `errorMode` (`FAIL` stops at the first chunk with an error, `CONTINUE` processes everything and records the rows of a chunk whose request failed as failed, except for authentication errors) and `chunkSize` (at most 100, the `$batch` limit). They output the counts and `failedRows`, an ION file with each failed row, its HTTP status and its error message.
+Write tasks share `errorMode` (`FAIL` stops at the first chunk with an error, `CONTINUE` processes everything and records the rows of a chunk whose request failed as failed, except for authentication errors; the task then ends in `WARNING` instead of `SUCCESS`) and `chunkSize` (at most 100, the `$batch` limit). They output the counts and `failedRows`, an ION file with each failed row, its HTTP status and its error message.
 
 ## Triggers
 

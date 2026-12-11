@@ -87,14 +87,14 @@ public class Delete extends AbstractWriteTask implements RunnableTask<Delete.Out
             return Output.builder()
                 .deleted(session.deleted())
                 .failed(session.failed())
-                .failedRows(session.finish())
+                .failedRows(session.complete())
                 .build();
         }
     }
 
     @Builder
     @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
+    public static class Output implements WriteOutput {
         @Schema(title = "Deleted records", description = """
             Number of records deleted.""")
         private final Integer deleted;

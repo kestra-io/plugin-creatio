@@ -134,6 +134,15 @@ final class WriteSession {
         return failedRowsUri;
     }
 
+    URI complete() throws IOException {
+        var uri = finish();
+        if (failed > 0) {
+            logger.warn("{} row(s) failed and were skipped (errorMode: CONTINUE), first error: {}{}. The task ends in WARNING",
+                failed, firstError, uri == null ? "" : ". Failed rows are stored at " + uri);
+        }
+        return uri;
+    }
+
     int created() {
         return created;
     }

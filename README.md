@@ -47,7 +47,7 @@
 Tasks and triggers under `io.kestra.plugin.creatio`, over the Creatio OData 4 API:
 
 - `Query`: read records with filter, select, order and paging (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`).
-- `Upsert`: create or update rows matched on `keyFields`, through chunked `$batch` requests, with per-row error reporting.
+- `Upsert`: create or update rows matched on `keyFields`, through chunked `$batch` requests, with per-row error reporting. With `errorMode: CONTINUE`, the write tasks end in `WARNING` when at least one row failed.
 - `Create`, `Update`, `Delete`: bulk writes through `$batch`.
 - `Trigger`: polls an entity for changed records, with a watermark in the namespace KV Store.
 

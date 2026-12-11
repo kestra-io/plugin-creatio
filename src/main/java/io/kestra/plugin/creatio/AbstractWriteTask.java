@@ -2,7 +2,9 @@ package io.kestra.plugin.creatio;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
+import io.kestra.core.models.tasks.Output;
 import io.kestra.core.runners.RunContext;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
@@ -19,6 +21,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @SuperBuilder
 @ToString
@@ -30,7 +33,7 @@ public abstract class AbstractWriteTask extends AbstractEntityTask {
         title = "Error mode",
         description = """
             `FAIL` stops at the first chunk that holds an error and fails the task; nothing from that chunk is guaranteed to be written. \
-            `CONTINUE` processes every row and reports the failed ones in `failedRows`. Defaults to `FAIL`."""
+            `CONTINUE` processes every row and reports the failed ones in `failedRows`; if at least one row failed, the task ends in `WARNING` instead of `SUCCESS`. Defaults to `FAIL`."""
     )
     @Builder.Default
     @PluginProperty(group = "reliability")
@@ -45,6 +48,16 @@ public abstract class AbstractWriteTask extends AbstractEntityTask {
     @Builder.Default
     @PluginProperty(group = "processing")
     protected Property<@Min(1) @Max(100) Integer> chunkSize = Property.ofValue(BatchRequestBuilder.MAX_SUB_REQUESTS);
+
+    public interface WriteOutput extends Output {
+        Integer getFailed();
+
+        @Override
+        default Optional<State.Type> finalState() {
+            var rFailed = getFailed();
+            return rFailed != null && rFailed > 0 ? Optional.of(State.Type.WARNING) : Optional.empty();
+        }
+    }
 
     @FunctionalInterface
     protected interface ChunkHandler {

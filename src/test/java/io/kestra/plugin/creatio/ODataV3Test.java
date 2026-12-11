@@ -4,6 +4,7 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -250,6 +252,7 @@ class ODataV3Test {
             .from(List.of(Map.of("Id", TestSupport.GUID_1, "MobilePhone", "+33102030405"))).build().run(runContextFactory.of());
 
         assertThat(output.getUpdated(), is(1));
+        assertThat(output.finalState(), is(Optional.empty()));
         verify(patchRequestedFor(urlPathEqualTo(KEY_1))
             .withHeader("Content-Type", equalTo(VERBOSE_JSON))
             .withRequestBody(equalToJson("{\"MobilePhone\":\"+33102030405\"}")));
@@ -270,6 +273,7 @@ class ODataV3Test {
 
         assertThat(output.getDeleted(), is(1));
         assertThat(output.getFailed(), is(2));
+        assertThat(output.finalState(), is(Optional.of(State.Type.WARNING)));
         verify(deleteRequestedFor(urlPathEqualTo(KEY_1)));
     }
 
@@ -288,6 +292,7 @@ class ODataV3Test {
         assertThat(failed, hasSize(1));
         assertThat(failed.getFirst().get("status"), is(400));
         assertThat(String.valueOf(failed.getFirst().get("error")), is("Bad value"));
+        assertThat(output.finalState(), is(Optional.of(State.Type.WARNING)));
         verify(3, postRequestedFor(urlPathEqualTo(CONTACTS)));
     }
 

@@ -83,7 +83,7 @@ public class Create extends AbstractWriteTask implements RunnableTask<Create.Out
             return Output.builder()
                 .created(session.created())
                 .failed(session.failed())
-                .failedRows(session.finish())
+                .failedRows(session.complete())
                 .ids(session.ids())
                 .build();
         }
@@ -91,7 +91,7 @@ public class Create extends AbstractWriteTask implements RunnableTask<Create.Out
 
     @Builder
     @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
+    public static class Output implements WriteOutput {
         @Schema(title = "Created records", description = """
             Number of records created.""")
         private final Integer created;
