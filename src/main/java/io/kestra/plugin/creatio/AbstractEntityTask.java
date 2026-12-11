@@ -19,7 +19,8 @@ import lombok.experimental.SuperBuilder;
 public abstract class AbstractEntityTask extends AbstractCreatioTask {
     @Schema(
         title = "Entity",
-        description = "Name of the OData collection to work on, standard or custom, for example `Contact`, `Account` or `UsrMyObject`."
+        description = """
+            Name of the OData collection to work on, standard or custom, for example `Contact`, `Account` or `UsrMyObject`."""
     )
     @NotNull
     @PluginProperty(group = "main")

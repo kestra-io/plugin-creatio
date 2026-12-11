@@ -15,9 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Runs chunks of write operations through {@code $batch} and tallies the results for one task run.
- */
 final class WriteSession {
     static final int MAX_RETURNED_IDS = 1_000;
 
@@ -59,7 +56,13 @@ final class WriteSession {
         if (ops.isEmpty() || (!continueOnError && chunkFailed > 0)) {
             return;
         }
-        var results = connection.batch(ops.stream().map(Op::request).toList(), continueOnError);
+        List<BatchRequestBuilder.SubResult> results;
+        try {
+            results = connection.batch(ops.stream().map(Op::request).toList(), continueOnError);
+        } catch (CreatioException e) {
+            failChunk(ops.stream().map(Op::row).toList(), e);
+            return;
+        }
         for (var i = 0; i < ops.size(); i++) {
             var op = ops.get(i);
             var result = results.get(i);
@@ -81,9 +84,16 @@ final class WriteSession {
         }
     }
 
-    /**
-     * With {@code FAIL}, a chunk holding any error stops the run once its counts are logged.
-     */
+    // With CONTINUE a whole-request failure fails the rows it covered and the run moves to the next chunk.
+    void failChunk(List<Map<String, Object>> rows, CreatioException error) throws IOException {
+        if (!continueOnError || error.fatal()) {
+            throw error;
+        }
+        for (var row : rows) {
+            recordFailure(row, error.status(), error.getMessage());
+        }
+    }
+
     void endChunk() throws IOException {
         logger.info("Chunk done: created={}, updated={}, deleted={}, failed={}", created, updated, deleted, failed);
         var hadFailures = chunkFailed > 0;

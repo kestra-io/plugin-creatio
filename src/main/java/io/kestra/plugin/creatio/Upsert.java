@@ -82,7 +82,7 @@ import java.util.Map;
     }
 )
 public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Output>, Data.From {
-    private static final int MAX_LOOKUP_FILTER_LENGTH = 3_000;
+    private static final int MAX_LOOKUP_ENCODED_LENGTH = 1_500;
 
     @Schema(title = Data.From.TITLE, description = Data.From.DESCRIPTION)
     @NotNull
@@ -91,7 +91,8 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
 
     @Schema(
         title = "Key fields",
-        description = "Creatio columns, after `mapping`, that identify a record, for example `Email` or an external ID column. Rows are matched on all of them together."
+        description = """
+            Creatio columns, after `mapping`, that identify a record, for example `Email` or an external ID column. Rows are matched on all of them together."""
     )
     @NotNull
     @PluginProperty(group = "main")
@@ -99,7 +100,8 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
 
     @Schema(
         title = "Column mapping",
-        description = "Renames source columns to Creatio columns, as `source: creatio`. Columns that are not listed are sent unchanged, and a mapped column missing from a row is skipped, not set to null."
+        description = """
+            Renames source columns to Creatio columns, as `source: creatio`. Columns that are not listed are sent unchanged, and a mapped column missing from a row is skipped, not set to null."""
     )
     @PluginProperty(group = "processing")
     private Property<Map<String, String>> mapping;
@@ -130,11 +132,12 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
         }
     }
 
-    private record Candidate(Map<String, Object> source, Map<String, Object> mapped, String signature) {
+    private record Candidate(Map<String, Object> source, Map<String, Object> mapped, String signature, String condition) {
     }
 
     private void upsertChunk(CreatioConnection connection, WriteSession session, String entity, List<String> keys,
                              Map<String, String> columns, List<Map<String, Object>> chunk) throws Exception {
+        var types = connection.fieldTypes(entity);
         var candidates = new ArrayList<Candidate>();
         var seen = new HashSet<String>();
         for (var source : chunk) {
@@ -149,10 +152,20 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
                 session.rowError(source, "Duplicate key in the same chunk: only the first row with this key is written");
                 continue;
             }
-            candidates.add(new Candidate(source, mapped, signature));
+            try {
+                candidates.add(new Candidate(source, mapped, signature, ODataFilter.keyCondition(keys, mapped, types)));
+            } catch (IllegalArgumentException e) {
+                session.rowError(source, e.getMessage());
+            }
         }
 
-        var existing = lookup(connection, entity, keys, candidates);
+        Map<String, List<String>> existing;
+        try {
+            existing = lookup(connection, entity, keys, candidates);
+        } catch (CreatioException e) {
+            session.failChunk(candidates.stream().map(Candidate::source).toList(), e);
+            return;
+        }
         var ops = new ArrayList<WriteSession.Op>();
         for (var candidate : candidates) {
             var matches = existing.getOrDefault(candidate.signature(), List.of());
@@ -177,9 +190,9 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
         select.addAll(keys);
 
         var filter = new StringBuilder();
-        for (var i = 0; i < candidates.size(); i++) {
-            var condition = ODataFilter.keyCondition(keys, candidates.get(i).mapped());
-            if (!filter.isEmpty() && filter.length() + condition.length() > MAX_LOOKUP_FILTER_LENGTH) {
+        for (var candidate : candidates) {
+            var condition = candidate.condition();
+            if (!filter.isEmpty() && ODataFilter.encodedLength(filter + " or " + condition) > MAX_LOOKUP_ENCODED_LENGTH) {
                 query(connection, entity, filter.toString(), select, keys, found);
                 filter.setLength(0);
             }
@@ -214,16 +227,20 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Created records", description = "Number of records created.")
+        @Schema(title = "Created records", description = """
+            Number of records created.""")
         private final Integer created;
 
-        @Schema(title = "Updated records", description = "Number of existing records updated.")
+        @Schema(title = "Updated records", description = """
+            Number of existing records updated.""")
         private final Integer updated;
 
-        @Schema(title = "Failed rows", description = "Number of rows that were not written.")
+        @Schema(title = "Failed rows", description = """
+            Number of rows that were not written.""")
         private final Integer failed;
 
-        @Schema(title = "Failed rows file", description = "URI of an ION file in internal storage with each failed source row, its HTTP status and its error message. Absent when no row failed.")
+        @Schema(title = "Failed rows file", description = """
+            URI of an ION file in internal storage with each failed source row, its HTTP status and its error message. Absent when no row failed.""")
         private final URI failedRows;
     }
 }

@@ -1,6 +1,7 @@
 @PluginSubGroup(
     title = "Creatio",
-    description = "Read and write Creatio CRM records through the OData 4 API: query, create, update, upsert and delete entities, or trigger a flow when records change.",
+    description = """
+        Read and write Creatio CRM records through the OData 4 API: query, create, update, upsert and delete entities, or trigger a flow when records change.""",
     categories = PluginSubGroup.PluginCategory.BUSINESS
 )
 package io.kestra.plugin.creatio;

@@ -14,9 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Collects query rows according to a {@link FetchType}.
- */
 final class RowSink {
     private final RunContext runContext;
     private final FetchType fetchType;

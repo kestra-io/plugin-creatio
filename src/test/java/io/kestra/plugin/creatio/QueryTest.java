@@ -12,6 +12,7 @@ import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.URI;
 import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
@@ -93,7 +94,22 @@ class QueryTest {
 
         var error = assertThrows(CreatioException.class, () -> query(info).build().run(runContextFactory.of()));
 
-        assertThat(error.getMessage(), containsString("another host"));
+        assertThat(error.getMessage(), containsString("another scheme, host or port"));
+    }
+
+    @Test
+    void shouldRefuseNextLinkThatDowngradesToHttp() {
+        var base = URI.create("https://creatio.example.com");
+
+        assertThrows(CreatioException.class, () -> CreatioConnection.sameOrigin(base, "http://creatio.example.com/0/odata/Contact?$skiptoken=a"));
+        assertThrows(CreatioException.class, () -> CreatioConnection.sameOrigin(base, "https://creatio.example.com:8443/0/odata/Contact"));
+    }
+
+    @Test
+    void shouldTreatDefaultPortsAsEqualForNextLink() {
+        assertThat(CreatioConnection.sameOrigin(URI.create("https://creatio.example.com"), "https://creatio.example.com:443/0/odata/Contact").getPort(), is(443));
+        assertThat(CreatioConnection.sameOrigin(URI.create("http://creatio.example.com"), "http://creatio.example.com:80/x").getPort(), is(80));
+        assertThat(CreatioConnection.sameOrigin(URI.create("https://creatio.example.com"), "/0/odata/Contact?$skiptoken=a").getHost(), is("creatio.example.com"));
     }
 
     @Test

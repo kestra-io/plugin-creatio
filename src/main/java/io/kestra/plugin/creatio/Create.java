@@ -58,7 +58,8 @@ import java.util.Map;
     }
 )
 public class Create extends AbstractWriteTask implements RunnableTask<Create.Output>, Data.From {
-    @Schema(title = Data.From.TITLE, description = Data.From.DESCRIPTION + " Each row becomes the body of one record to create.")
+    @Schema(title = Data.From.TITLE, description = Data.From.DESCRIPTION + """
+         Each row becomes the body of one record to create.""")
     @NotNull
     @PluginProperty(group = "source", internalStorageURI = true)
     private Object from;
@@ -90,16 +91,20 @@ public class Create extends AbstractWriteTask implements RunnableTask<Create.Out
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Created records", description = "Number of records created.")
+        @Schema(title = "Created records", description = """
+            Number of records created.""")
         private final Integer created;
 
-        @Schema(title = "Failed rows", description = "Number of rows that could not be created.")
+        @Schema(title = "Failed rows", description = """
+            Number of rows that could not be created.""")
         private final Integer failed;
 
-        @Schema(title = "Failed rows file", description = "URI of an ION file in internal storage with each failed row, its HTTP status and its error message. Absent when no row failed.")
+        @Schema(title = "Failed rows file", description = """
+            URI of an ION file in internal storage with each failed row, its HTTP status and its error message. Absent when no row failed.""")
         private final URI failedRows;
 
-        @Schema(title = "Created IDs", description = "`Id` of the created records, limited to the first 1,000.")
+        @Schema(title = "Created IDs", description = """
+            `Id` of the created records, limited to the first 1,000.""")
         private final List<String> ids;
     }
 }

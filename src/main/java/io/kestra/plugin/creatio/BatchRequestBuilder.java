@@ -10,9 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Builds the JSON {@code $batch} payload and maps sub-responses back to their sub-request.
- */
 final class BatchRequestBuilder {
     static final int MAX_SUB_REQUESTS = 100;
     static final String JSON_CONTENT_TYPE = "application/json; charset=utf-8; IEEE754Compatible=true";
@@ -25,9 +22,7 @@ final class BatchRequestBuilder {
     record SubRequest(String method, String url, Map<String, Object> body) {
     }
 
-    /**
-     * {@code status} is 0 when the sub-request was never run (the batch stopped after an earlier failure).
-     */
+    // status is 0 when the sub-request never ran because the batch stopped after an earlier failure.
     record SubResult(int status, JsonNode body, String error) {
         boolean ok() {
             return status >= 200 && status < 300;

@@ -27,7 +27,8 @@ import java.util.List;
 @NoArgsConstructor
 @Schema(
     title = "Delete Creatio records",
-    description = "Deletes records by `Id` with `DELETE` sub-requests grouped in `$batch` requests of at most 100."
+    description = """
+        Deletes records by `Id` with `DELETE` sub-requests grouped in `$batch` requests of at most 100."""
 )
 @Plugin(
     examples = {
@@ -53,7 +54,8 @@ import java.util.List;
     }
 )
 public class Delete extends AbstractWriteTask implements RunnableTask<Delete.Output> {
-    @Schema(title = "Record IDs", description = "`Id` (GUID) of the records to delete.")
+    @Schema(title = "Record IDs", description = """
+        `Id` (GUID) of the records to delete.""")
     @NotNull
     @PluginProperty(group = "main")
     private Property<List<String>> ids;
@@ -92,13 +94,16 @@ public class Delete extends AbstractWriteTask implements RunnableTask<Delete.Out
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Deleted records", description = "Number of records deleted.")
+        @Schema(title = "Deleted records", description = """
+            Number of records deleted.""")
         private final Integer deleted;
 
-        @Schema(title = "Failed rows", description = "Number of records that could not be deleted.")
+        @Schema(title = "Failed rows", description = """
+            Number of records that could not be deleted.""")
         private final Integer failed;
 
-        @Schema(title = "Failed rows file", description = "URI of an ION file in internal storage with each failed record, its HTTP status and its error message. Absent when nothing failed.")
+        @Schema(title = "Failed rows file", description = """
+            URI of an ION file in internal storage with each failed record, its HTTP status and its error message. Absent when nothing failed.""")
         private final URI failedRows;
     }
 }

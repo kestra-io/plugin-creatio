@@ -64,34 +64,41 @@ import java.util.Map;
     }
 )
 public class Query extends AbstractEntityTask implements RunnableTask<Query.Output> {
-    @Schema(title = "Filter", description = "OData `$filter` expression, for example `contains(Name, 'Acme')`.")
+    @Schema(title = "Filter", description = """
+        OData `$filter` expression, for example `contains(Name, 'Acme')`.""")
     @PluginProperty(group = "processing")
     private Property<String> filter;
 
-    @Schema(title = "Select", description = "Columns to return. All columns are returned when empty.")
+    @Schema(title = "Select", description = """
+        Columns to return. All columns are returned when empty.""")
     @PluginProperty(group = "processing")
     private Property<List<String>> select;
 
-    @Schema(title = "Expand", description = "Related entities to expand with `$expand`.")
+    @Schema(title = "Expand", description = """
+        Related entities to expand with `$expand`.""")
     @PluginProperty(group = "processing")
     private Property<List<String>> expand;
 
-    @Schema(title = "Order by", description = "OData `$orderby` expression, for example `Name asc`. `Id` is always added as last sort key.")
+    @Schema(title = "Order by", description = """
+        OData `$orderby` expression, for example `Name asc`. `Id` is always added as last sort key.""")
     @PluginProperty(group = "processing")
     private Property<String> orderBy;
 
-    @Schema(title = "Top", description = "Maximum number of records to return. All matching records are returned when empty.")
+    @Schema(title = "Top", description = """
+        Maximum number of records to return. All matching records are returned when empty.""")
     @PluginProperty(group = "processing")
     private Property<@Min(1) Integer> top;
 
-    @Schema(title = "Page size", description = "Number of records requested per page, between 1 and 20,000. Defaults to 1,000.")
+    @Schema(title = "Page size", description = """
+        Number of records requested per page, between 1 and 20,000. Defaults to 1,000.""")
     @Builder.Default
     @PluginProperty(group = "advanced")
     private Property<@Min(1) @Max(ODataPager.MAX_PAGE_SIZE) Integer> pageSize = Property.ofValue(ODataPager.DEFAULT_PAGE_SIZE);
 
     @Schema(
         title = "Fetch type",
-        description = "`FETCH` returns all rows in `rows`, `FETCH_ONE` returns the first row in `row`, `STORE` writes the rows to an ION file in internal storage (`uri`), `NONE` only counts them. Defaults to `FETCH`."
+        description = """
+            `FETCH` returns all rows in `rows`, `FETCH_ONE` returns the first row in `row`, `STORE` writes the rows to an ION file in internal storage (`uri`), `NONE` only counts them. Defaults to `FETCH`."""
     )
     @Builder.Default
     @PluginProperty(group = "destination")
@@ -133,16 +140,20 @@ public class Query extends AbstractEntityTask implements RunnableTask<Query.Outp
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Rows", description = "Returned records. Set with `FETCH` only.")
+        @Schema(title = "Rows", description = """
+            Returned records. Set with `FETCH` only.""")
         private final List<Map<String, Object>> rows;
 
-        @Schema(title = "Row", description = "First returned record. Set with `FETCH_ONE` only, and absent when nothing matched.")
+        @Schema(title = "Row", description = """
+            First returned record. Set with `FETCH_ONE` only, and absent when nothing matched.""")
         private final Map<String, Object> row;
 
-        @Schema(title = "URI", description = "URI of the ION file in internal storage holding the records. Set with `STORE` only.")
+        @Schema(title = "URI", description = """
+            URI of the ION file in internal storage holding the records. Set with `STORE` only.""")
         private final URI uri;
 
-        @Schema(title = "Size", description = "Number of records returned.")
+        @Schema(title = "Size", description = """
+            Number of records returned.""")
         private final Long size;
     }
 }

@@ -38,7 +38,8 @@ public abstract class AbstractWriteTask extends AbstractEntityTask {
 
     @Schema(
         title = "Chunk size",
-        description = "Number of rows sent in one `$batch` request. Between 1 and 100, which is the maximum number of sub-requests Creatio accepts in a batch. Defaults to 100."
+        description = """
+            Number of rows sent in one `$batch` request. Between 1 and 100, which is the maximum number of sub-requests Creatio accepts in a batch. Defaults to 100."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -50,11 +51,11 @@ public abstract class AbstractWriteTask extends AbstractEntityTask {
     }
 
     protected int renderChunkSize(RunContext runContext) throws IllegalVariableEvaluationException {
-        var size = runContext.render(chunkSize).as(Integer.class).orElse(BatchRequestBuilder.MAX_SUB_REQUESTS);
-        if (size < 1 || size > BatchRequestBuilder.MAX_SUB_REQUESTS) {
-            throw new IllegalArgumentException("`chunkSize` must be between 1 and " + BatchRequestBuilder.MAX_SUB_REQUESTS + ", got " + size);
+        var rChunkSize = runContext.render(chunkSize).as(Integer.class).orElse(BatchRequestBuilder.MAX_SUB_REQUESTS);
+        if (rChunkSize < 1 || rChunkSize > BatchRequestBuilder.MAX_SUB_REQUESTS) {
+            throw new IllegalArgumentException("`chunkSize` must be between 1 and " + BatchRequestBuilder.MAX_SUB_REQUESTS + ", got " + rChunkSize);
         }
-        return size;
+        return rChunkSize;
     }
 
     protected ErrorMode renderErrorMode(RunContext runContext) throws IllegalVariableEvaluationException {

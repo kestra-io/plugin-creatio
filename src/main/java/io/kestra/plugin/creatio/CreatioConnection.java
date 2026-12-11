@@ -17,6 +17,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,10 +25,6 @@ import java.util.regex.Pattern;
 
 import static io.kestra.plugin.creatio.BatchRequestBuilder.JSON_CONTENT_TYPE;
 
-/**
- * One authenticated session against a Creatio instance, scoped to a single {@code run()} or {@code evaluate()}.
- * Tokens and cookies live only in this object and are redacted from every message it produces.
- */
 final class CreatioConnection implements Closeable {
     static final String DEFAULT_ODATA_PATH = "/0/odata";
 
@@ -64,6 +61,7 @@ final class CreatioConnection implements Closeable {
     private final String username;
     private final String password;
 
+    private final Map<String, Map<String, String>> fieldTypes = new HashMap<>();
     private String accessToken;
     private final Map<String, String> cookies = new LinkedHashMap<>();
     private String csrfName;
@@ -148,15 +146,26 @@ final class CreatioConnection implements Closeable {
         return send("GET", odataUri(path, query), null, Map.of());
     }
 
-    /**
-     * Follows an {@code @odata.nextLink}; it must stay on the configured host so the credentials never leave it.
-     */
     Response getNextLink(String link) {
-        var uri = baseUri.resolve(link);
-        if (!StringUtils.equalsIgnoreCase(uri.getHost(), baseUri.getHost()) || uri.getPort() != baseUri.getPort()) {
-            throw new CreatioException("Refusing to follow an @odata.nextLink that points to another host than baseUrl");
+        return send("GET", sameOrigin(baseUri, link), null, Map.of());
+    }
+
+    // The token or cookies are replayed on this request, so scheme, host and port must all match baseUrl.
+    static URI sameOrigin(URI base, String link) {
+        var uri = base.resolve(link);
+        if (!StringUtils.equalsIgnoreCase(uri.getScheme(), base.getScheme())
+            || !StringUtils.equalsIgnoreCase(uri.getHost(), base.getHost())
+            || effectivePort(uri) != effectivePort(base)) {
+            throw new CreatioException("Refusing to follow an @odata.nextLink that points to another scheme, host or port than baseUrl");
         }
-        return send("GET", uri, null, Map.of());
+        return uri;
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     Response post(String path, String body) {
@@ -170,12 +179,33 @@ final class CreatioConnection implements Closeable {
         return BatchRequestBuilder.parse(response.json(), requests.size());
     }
 
+    Map<String, String> fieldTypes(String entity) {
+        return fieldTypes.computeIfAbsent(entity, this::loadFieldTypes);
+    }
+
+    private Map<String, String> loadFieldTypes(String entity) {
+        try {
+            var response = send("GET", odataUri("$metadata", Map.of()), null, Map.of("Accept", "application/xml"));
+            requireSuccess(response, "reading $metadata");
+            return EdmMetadata.fieldTypes(response.body(), entity);
+        } catch (CreatioException e) {
+            if (e.fatal()) {
+                throw e;
+            }
+            logger.warn("Could not read the column types of {} from $metadata, falling back to guessing them from the values: {}", entity, e.getMessage());
+        } catch (Exception e) {
+            logger.warn("Could not parse the column types of {} from $metadata, falling back to guessing them from the values: {}", entity, e.getMessage());
+        }
+        return Map.of();
+    }
+
     void requireSuccess(Response response, String action) {
         if (response.ok()) {
             return;
         }
         var detail = BatchRequestBuilder.errorMessage(safeJson(response.body()));
-        var message = switch (response.status()) {
+        var tooLong = response.status() == 414 || (response.status() == 404 && StringUtils.contains(response.body(), "404.15"));
+        var message = tooLong ? "Creatio refused " + action + " because the request URL is too long. Lower `chunkSize`" : switch (response.status()) {
             case 401 -> "Creatio rejected the credentials for " + action + " (HTTP 401) even after authenticating again. Check the OAuth client or user and its permissions";
             case 403 -> usesOAuth()
                 ? "Creatio refused " + action + " (HTTP 403). Check that the technical user linked to the OAuth client can access this object"
@@ -183,7 +213,7 @@ final class CreatioConnection implements Closeable {
             case 404 -> "Creatio returned HTTP 404 for " + action + ". Check the entity (collection) name and `odataPath` (/0/odata on .NET Framework instances, /odata on .NET)";
             default -> "Creatio returned HTTP " + response.status() + " for " + action;
         };
-        throw new CreatioException(redact(message + ": " + detail));
+        throw new CreatioException(redact(message + ": " + detail), response.status(), response.status() == 401, null);
     }
 
     private static JsonNode safeJson(String body) {
@@ -226,7 +256,7 @@ final class CreatioConnection implements Closeable {
     }
 
     private Response execute(String method, URI uri, String body, Map<String, String> extraHeaders) {
-        var builder = HttpRequest.builder().uri(uri).method(method).addHeader("Accept", "application/json");
+        var builder = HttpRequest.builder().uri(uri).method(method).addHeader("Accept", extraHeaders.getOrDefault("Accept", "application/json"));
         if (usesOAuth()) {
             builder.addHeader("Authorization", "Bearer " + accessToken);
         } else {
@@ -234,7 +264,11 @@ final class CreatioConnection implements Closeable {
             builder.addHeader("ForceUseSession", "true");
             builder.addHeader(csrfName, csrfValue);
         }
-        extraHeaders.forEach(builder::addHeader);
+        extraHeaders.forEach((name, value) -> {
+            if (!name.equals("Accept")) {
+                builder.addHeader(name, value);
+            }
+        });
         if (body != null) {
             builder.addHeader("Content-Type", JSON_CONTENT_TYPE);
             builder.body(HttpRequest.StringRequestBody.builder().content(body).contentType("application/json").charset(StandardCharsets.UTF_8).build());
@@ -276,8 +310,8 @@ final class CreatioConnection implements Closeable {
         var json = safeJson(response.body());
         if (response.status() != 200 || json == null || !json.path("access_token").isTextual()) {
             var error = json == null ? "" : json.path("error").asText("");
-            throw new CreatioException("OAuth token request failed with HTTP " + response.status()
-                + (error.isEmpty() ? "" : " (" + error + ")") + ". Check `clientId`, `clientSecret` and `identityServiceUrl`");
+            throw CreatioException.authentication("OAuth token request failed with HTTP " + response.status()
+                + (error.isEmpty() ? "" : " (" + error + ")") + ". Check `clientId`, `clientSecret` and `identityServiceUrl`", response.status());
         }
         accessToken = json.get("access_token").asText();
         logger.debug("Obtained a Creatio OAuth access token");
@@ -296,14 +330,14 @@ final class CreatioConnection implements Closeable {
             var response = client.request(request, String.class);
             var json = safeJson(response.getBody());
             if (response.getStatus().getCode() != 200 || json == null) {
-                throw new CreatioException("Forms login failed with HTTP " + response.getStatus().getCode() + ". Check `baseUrl`");
+                throw CreatioException.authentication("Forms login failed with HTTP " + response.getStatus().getCode() + ". Check `baseUrl`", response.getStatus().getCode());
             }
             if (json.path("Code").asInt(-1) != 0) {
-                throw new CreatioException(redact("Forms login failed (Code " + json.path("Code").asText() + "): " + json.path("Message").asText("no message")));
+                throw CreatioException.authentication(redact("Forms login failed (Code " + json.path("Code").asText() + "): " + json.path("Message").asText("no message")), null);
             }
             response.getHeaders().allValues("set-cookie").forEach(this::storeCookie);
             csrfName = CSRF_COOKIES.stream().filter(cookies::containsKey).findFirst()
-                .orElseThrow(() -> new CreatioException("Forms login succeeded but Creatio sent no CRT_CSRF or BPMCSRF cookie, so write requests cannot be authorized"));
+                .orElseThrow(() -> CreatioException.authentication("Forms login succeeded but Creatio sent no CRT_CSRF or BPMCSRF cookie, so write requests cannot be authorized", null));
             csrfValue = cookies.get(csrfName);
             logger.debug("Forms login succeeded, CSRF header is {}", csrfName);
         } catch (CreatioException e) {

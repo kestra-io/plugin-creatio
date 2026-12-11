@@ -55,7 +55,8 @@ import java.util.LinkedHashMap;
     }
 )
 public class Update extends AbstractWriteTask implements RunnableTask<Update.Output>, Data.From {
-    @Schema(title = Data.From.TITLE, description = Data.From.DESCRIPTION + " Each row must contain the `Id` of the record to update.")
+    @Schema(title = Data.From.TITLE, description = Data.From.DESCRIPTION + """
+         Each row must contain the `Id` of the record to update.""")
     @NotNull
     @PluginProperty(group = "source", internalStorageURI = true)
     private Object from;
@@ -94,13 +95,16 @@ public class Update extends AbstractWriteTask implements RunnableTask<Update.Out
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Updated records", description = "Number of records updated.")
+        @Schema(title = "Updated records", description = """
+            Number of records updated.""")
         private final Integer updated;
 
-        @Schema(title = "Failed rows", description = "Number of rows that could not be updated.")
+        @Schema(title = "Failed rows", description = """
+            Number of rows that could not be updated.""")
         private final Integer failed;
 
-        @Schema(title = "Failed rows file", description = "URI of an ION file in internal storage with each failed row, its HTTP status and its error message. Absent when no row failed.")
+        @Schema(title = "Failed rows file", description = """
+            URI of an ION file in internal storage with each failed row, its HTTP status and its error message. Absent when no row failed.""")
         private final URI failedRows;
     }
 }

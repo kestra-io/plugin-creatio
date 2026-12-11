@@ -9,10 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Client-driven {@code $top}/{@code $skip} paging. Creatio returns at most 20,000 records per response; if it
- * does send an {@code @odata.nextLink}, that link is followed instead.
- */
+// Creatio returns at most 20,000 records per response; an @odata.nextLink is followed only if Creatio sends one.
 final class ODataPager {
     static final int MAX_PAGE_SIZE = 20_000;
     static final int DEFAULT_PAGE_SIZE = 1_000;
@@ -29,6 +26,16 @@ final class ODataPager {
     @FunctionalInterface
     interface PageConsumer {
         void accept(List<Map<String, Object>> rows) throws Exception;
+    }
+
+    static List<Map<String, Object>> page(CreatioConnection connection, String entity, QuerySpec spec, int top, int skip) {
+        var response = connection.get(entity, params(spec, top, skip));
+        connection.requireSuccess(response, "reading " + entity);
+        var rows = new ArrayList<Map<String, Object>>();
+        for (var item : response.json().path("value")) {
+            rows.add(JacksonMapper.ofJson().convertValue(item, ROW));
+        }
+        return rows;
     }
 
     static long read(CreatioConnection connection, String entity, QuerySpec spec, PageConsumer consumer) throws Exception {
@@ -88,9 +95,7 @@ final class ODataPager {
         return params;
     }
 
-    /**
-     * Ends the sort with {@code Id} so that rows keep a stable position between pages.
-     */
+    // Ending the sort with Id keeps rows at a stable position between pages.
     static String orderBy(String userOrderBy) {
         if (StringUtils.isBlank(userOrderBy)) {
             return "Id";

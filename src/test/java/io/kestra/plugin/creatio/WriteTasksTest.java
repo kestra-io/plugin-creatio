@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -107,6 +108,30 @@ class WriteTasksTest {
 
         assertThat(error.getMessage(), containsString("Failed on 2 row(s)"));
         assertThat(error.getMessage(), containsString("Bad"));
+    }
+
+    @Test
+    void createShouldKeepGoingAfterAWholeBatchFailsWithContinue(WireMockRuntimeInfo info) throws Exception {
+        stubFor(post(urlPathEqualTo(BATCH)).withRequestBody(matchingJsonPath("$.requests[0].body.Name", equalTo("row-0")))
+            .willReturn(aResponse().withStatus(500).withBody("{\"error\":{\"message\":\"Server error\"}}")));
+        stubBatch("row-2", TestSupport.batchResponse(201, 201));
+        var runContext = runContextFactory.of();
+
+        var output = create(info).from(rows(4)).chunkSize(Property.ofValue(2)).errorMode(Property.ofValue(ErrorMode.CONTINUE)).build().run(runContext);
+
+        assertThat(output.getCreated(), is(2));
+        assertThat(output.getFailed(), is(2));
+        var failed = TestSupport.readIon(runContext, output.getFailedRows());
+        assertThat(failed, hasSize(2));
+        assertThat(failed.getFirst().get("status"), is(500));
+        assertThat(String.valueOf(failed.getFirst().get("error")), containsString("Server error"));
+    }
+
+    @Test
+    void createShouldThrowWhenAWholeBatchFailsWithFail(WireMockRuntimeInfo info) {
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(aResponse().withStatus(500)));
+
+        assertThrows(CreatioException.class, () -> create(info).from(rows(2)).build().run(runContextFactory.of()));
     }
 
     @Test

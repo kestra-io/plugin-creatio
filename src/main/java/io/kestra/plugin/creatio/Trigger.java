@@ -34,6 +34,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -53,7 +54,7 @@ import java.util.Set;
         Polls an OData collection for records whose `watermarkField` (`ModifiedOn` by default) is at or after the last watermark, and starts one execution with all of them. \
         The watermark is kept in the namespace KV Store under `creatio_watermark_<flow id length>_<flow id>_<trigger id>`, so you can reset it by deleting that key. \
         The first poll only records the current time as watermark and starts nothing, so existing records are never replayed. \
-        The watermark moves forward only once an execution has been created, and the ids of the records found at the watermark are kept to avoid delivering them twice."""
+        Each poll delivers at most `maxRecords` records (1,000 by default) and the rest comes with the next poll. The watermark moves forward only once an execution has been created, and the ids of the records found at the watermark are kept to avoid delivering them twice."""
 )
 @Plugin(
     examples = {
@@ -83,17 +84,21 @@ import java.util.Set;
     }
 )
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, CreatioConnectionInterface {
+    private static final int DEFAULT_MAX_RECORDS = 1_000;
+    private static final int MAX_RECORDS_LIMIT = 100_000;
     private static final TypeReference<Map<String, Object>> STATE = new TypeReference<>() {
     };
 
-    @Schema(title = "Interval", description = "Time between two polls. Defaults to 5 minutes.")
+    @Schema(title = "Interval", description = """
+        Time between two polls. Defaults to 5 minutes.""")
     @Builder.Default
     @PluginProperty(group = "execution")
     private Duration interval = Duration.ofMinutes(5);
 
     @Schema(
         title = "Creatio base URL",
-        description = "URL of the Creatio instance, for example `https://my-instance.creatio.com`. A trailing slash is ignored."
+        description = """
+            URL of the Creatio instance, for example `https://my-instance.creatio.com`. A trailing slash is ignored."""
     )
     @NotNull
     @PluginProperty(group = "connection")
@@ -111,66 +116,88 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
     @Schema(
         title = "Identity Service URL",
-        description = "URL of the Creatio Identity Service, the value of the `OAuth20IdentityServerUrl` system setting. Required with `clientId`."
+        description = """
+            URL of the Creatio Identity Service, the value of the `OAuth20IdentityServerUrl` system setting. Required with `clientId`."""
     )
     @PluginProperty(group = "connection")
     private Property<String> identityServiceUrl;
 
     @Schema(
         title = "OAuth client ID",
-        description = "Client ID for the OAuth 2.0 client credentials flow, which is the default authentication. Requests run as the technical user linked to the OAuth client, so its permissions limit what the trigger can read."
+        description = """
+            Client ID for the OAuth 2.0 client credentials flow, which is the default authentication. Requests run as the technical user linked to the OAuth client, so its permissions limit what the trigger can read."""
     )
     @PluginProperty(group = "connection")
     private Property<String> clientId;
 
-    @Schema(title = "OAuth client secret", description = "Client secret for the OAuth 2.0 client credentials flow.")
+    @Schema(title = "OAuth client secret", description = """
+        Client secret for the OAuth 2.0 client credentials flow.""")
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
     private Property<String> clientSecret;
 
     @Schema(
         title = "Username",
-        description = "User name for forms authentication. Used only when `clientId` is not set; mostly useful for on-site installations without an Identity Service."
+        description = """
+            User name for forms authentication. Used only when `clientId` is not set; mostly useful for on-site installations without an Identity Service."""
     )
     @PluginProperty(group = "connection")
     private Property<String> username;
 
-    @Schema(title = "Password", description = "Password for forms authentication.")
+    @Schema(title = "Password", description = """
+        Password for forms authentication.""")
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
     private Property<String> password;
 
-    @Schema(title = "HTTP options", description = "Timeouts, proxy and TLS options of the HTTP client.")
+    @Schema(title = "HTTP options", description = """
+        Timeouts, proxy and TLS options of the HTTP client.""")
     @PluginProperty(group = "advanced")
     private HttpConfiguration options;
 
-    @Schema(title = "Entity", description = "Name of the OData collection to poll, for example `Contact`.")
+    @Schema(title = "Entity", description = """
+        Name of the OData collection to poll, for example `Contact`.""")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> entity;
 
-    @Schema(title = "Filter", description = "Extra OData `$filter` expression, combined with the watermark condition using `and`.")
+    @Schema(title = "Filter", description = """
+        Extra OData `$filter` expression, combined with the watermark condition using `and`.""")
     @PluginProperty(group = "processing")
     private Property<String> filter;
 
-    @Schema(title = "Select", description = "Columns to return. `Id` and the watermark field are always added, because they are needed to track progress.")
+    @Schema(title = "Select", description = """
+        Columns to return. `Id` and the watermark field are always added, because they are needed to track progress.""")
     @PluginProperty(group = "processing")
     private Property<List<String>> select;
 
     @Schema(
         title = "Watermark field",
-        description = "Date-time column used to detect changes, ordered ascending. Defaults to `ModifiedOn`; choose another column for entities that have none."
+        description = """
+            Date-time column used to detect changes, ordered ascending. Defaults to `ModifiedOn`; choose another column for entities that have none."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")
     private Property<String> watermarkField = Property.ofValue("ModifiedOn");
 
-    @Schema(title = "Fetch type", description = "`FETCH` returns the changed records in `rows`; `STORE` writes them to an ION file (`uri`). Defaults to `FETCH`.")
+    @Schema(title = "Fetch type", description = """
+        `FETCH` returns the changed records inline in `rows`, which is bounded by `maxRecords`; `STORE` writes them to an ION file (`uri`), the better choice for wide records or large polls. Defaults to `FETCH`.""")
     @Builder.Default
     @PluginProperty(group = "destination")
     private Property<FetchType> fetchType = Property.ofValue(FetchType.FETCH);
 
-    @Schema(title = "Page size", description = "Number of records requested per page, between 1 and 20,000. Defaults to 1,000.")
+    @Schema(
+        title = "Max records",
+        description = """
+            Maximum number of records delivered by one poll, between 1 and 100,000. Defaults to 1,000. \
+            When more records changed, the rest is delivered by the next poll, because the watermark only moves to the last delivered record."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "processing")
+    private Property<@Min(1) @Max(MAX_RECORDS_LIMIT) Integer> maxRecords = Property.ofValue(DEFAULT_MAX_RECORDS);
+
+    @Schema(title = "Page size", description = """
+        Number of records requested per page, between 1 and 20,000. Defaults to 1,000.""")
     @Builder.Default
     @PluginProperty(group = "advanced")
     private Property<@Min(1) @Max(ODataPager.MAX_PAGE_SIZE) Integer> pageSize = Property.ofValue(ODataPager.DEFAULT_PAGE_SIZE);
@@ -191,38 +218,54 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             throw new IllegalArgumentException("`pageSize` must be between 1 and " + ODataPager.MAX_PAGE_SIZE + ", got " + rPageSize);
         }
 
+        var rMaxRecords = runContext.render(maxRecords).as(Integer.class).orElse(DEFAULT_MAX_RECORDS);
+        if (rMaxRecords < 1 || rMaxRecords > MAX_RECORDS_LIMIT) {
+            throw new IllegalArgumentException("`maxRecords` must be between 1 and " + MAX_RECORDS_LIMIT + ", got " + rMaxRecords);
+        }
+        var rFilter = runContext.render(filter).as(String.class).orElse(null);
+        var rSelect = new ArrayList<>(runContext.render(select).asList(String.class));
+        if (!rSelect.isEmpty()) {
+            if (!rSelect.contains("Id")) {
+                rSelect.add("Id");
+            }
+            if (!rSelect.contains(rField)) {
+                rSelect.add(rField);
+            }
+        }
+
         var kv = runContext.namespaceKv(context.getNamespace());
         var key = watermarkKey(context.getFlowId(), getId());
         var stored = kv.getValue(key);
 
         try (var connection = CreatioConnection.open(runContext, this)) {
             if (stored.isEmpty()) {
-                var start = Instant.now().truncatedTo(ChronoUnit.MILLIS).toString();
-                persist(kv, key, new Watermark(start, Set.of()));
-                logger.info("First poll: watermark set to {}, no execution created", start);
+                var rStart = Instant.now().truncatedTo(ChronoUnit.MILLIS).toString();
+                persist(kv, key, new Watermark(rStart, Set.of()));
+                logger.info("First poll: watermark set to {}, no execution created", rStart);
                 return Optional.empty();
             }
-            var previous = parse(String.valueOf(stored.get().value()));
-
-            var condition = rField + " ge " + previous.value();
-            var rFilter = runContext.render(filter).as(String.class).orElse(null);
-            if (StringUtils.isNotBlank(rFilter)) {
-                condition = "(" + condition + ") and (" + rFilter + ")";
-            }
-            var rSelect = new ArrayList<>(runContext.render(select).asList(String.class));
-            if (!rSelect.isEmpty()) {
-                if (!rSelect.contains("Id")) {
-                    rSelect.add("Id");
-                }
-                if (!rSelect.contains(rField)) {
-                    rSelect.add(rField);
-                }
-            }
-            var spec = new ODataPager.QuerySpec(condition, rSelect, null, rField + " asc", null, rPageSize);
+            var previous = parse(String.valueOf(stored.get().value()), key);
 
             var sink = new RowSink(runContext, rFetchType);
             var tracker = new Tracker(previous, rField);
-            ODataPager.read(connection, rEntity, spec, rows -> sink.accept(tracker.keepNew(rows)));
+            var skip = 0;
+            while (sink.size() < rMaxRecords) {
+                var condition = rField + " ge " + tracker.current().value();
+                if (StringUtils.isNotBlank(rFilter)) {
+                    condition = "(" + condition + ") and (" + rFilter + ")";
+                }
+                var spec = new ODataPager.QuerySpec(condition, rSelect, null, rField + " asc", null, rPageSize);
+                var page = ODataPager.page(connection, rEntity, spec, rPageSize, skip);
+
+                var before = tracker.current().value();
+                sink.accept(tracker.keepNew(page, rMaxRecords - (int) sink.size()));
+                if (page.size() < rPageSize) {
+                    break;
+                }
+                // Re-query from the newest value instead of skipping, so a change made while paging cannot hide a record;
+                // $skip is only needed when a whole page sits on the same timestamp.
+                skip = tracker.current().value().equals(before) ? skip + page.size() : 0;
+            }
             if (sink.size() == 0) {
                 return Optional.empty();
             }
@@ -238,35 +281,39 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     record Watermark(String value, Set<String> ids) {
     }
 
-    /**
-     * Drops records already delivered at the watermark and moves the watermark to the newest value seen.
-     */
     private static final class Tracker {
         private final String field;
         private String value;
+        private Instant instant;
         private final Set<String> ids;
 
         Tracker(Watermark previous, String field) {
             this.field = field;
             this.value = previous.value();
+            this.instant = OffsetDateTime.parse(previous.value()).toInstant();
             this.ids = new LinkedHashSet<>(previous.ids());
         }
 
-        List<Map<String, Object>> keepNew(List<Map<String, Object>> rows) {
+        List<Map<String, Object>> keepNew(List<Map<String, Object>> rows, int limit) {
             var kept = new ArrayList<Map<String, Object>>();
             for (var row : rows) {
+                if (kept.size() >= limit) {
+                    break;
+                }
                 var rowValue = row.get(field) == null ? null : String.valueOf(row.get(field));
-                var id = String.valueOf(row.get("Id"));
-                if (rowValue == null) {
+                var rowInstant = parseInstant(rowValue);
+                if (rowInstant == null) {
                     continue;
                 }
-                var comparison = compare(rowValue, value);
+                var id = String.valueOf(row.get("Id"));
+                var comparison = rowInstant.compareTo(instant);
                 if (comparison < 0 || (comparison == 0 && ids.contains(id))) {
                     continue;
                 }
                 kept.add(row);
                 if (comparison > 0) {
                     value = rowValue;
+                    instant = rowInstant;
                     ids.clear();
                 }
                 ids.add(id);
@@ -275,14 +322,14 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
 
         Watermark current() {
-            return new Watermark(value, ids);
+            return new Watermark(value, new LinkedHashSet<>(ids));
         }
 
-        private static int compare(String left, String right) {
+        private static Instant parseInstant(String text) {
             try {
-                return OffsetDateTime.parse(left).toInstant().compareTo(OffsetDateTime.parse(right).toInstant());
-            } catch (RuntimeException e) {
-                return left.compareTo(right);
+                return text == null ? null : OffsetDateTime.parse(text).toInstant();
+            } catch (DateTimeParseException e) {
+                return null;
             }
         }
     }
@@ -292,9 +339,16 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     }
 
     @SuppressWarnings("unchecked")
-    private static Watermark parse(String json) throws Exception {
+    private static Watermark parse(String json, String key) throws Exception {
         var state = JacksonMapper.ofJson().readValue(json, STATE);
-        return new Watermark(String.valueOf(state.get("watermark")), new LinkedHashSet<>((List<String>) state.getOrDefault("ids", List.of())));
+        var value = String.valueOf(state.get("watermark"));
+        try {
+            OffsetDateTime.parse(value);
+        } catch (DateTimeParseException e) {
+            throw new IllegalStateException("The watermark '" + value + "' stored in the namespace KV Store under '" + key
+                + "' is not an ISO-8601 date-time. Delete that key to restart from the current time", e);
+        }
+        return new Watermark(value, new LinkedHashSet<>((List<String>) state.getOrDefault("ids", List.of())));
     }
 
     private static void persist(KVStore kv, String key, Watermark watermark) throws Exception {
@@ -305,13 +359,16 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Rows", description = "Records that changed since the previous poll. Set with `FETCH` only.")
+        @Schema(title = "Rows", description = """
+            Records that changed since the previous poll. Set with `FETCH` only.""")
         private final List<Map<String, Object>> rows;
 
-        @Schema(title = "URI", description = "URI of the ION file holding the changed records. Set with `STORE` only.")
+        @Schema(title = "URI", description = """
+            URI of the ION file holding the changed records. Set with `STORE` only.""")
         private final URI uri;
 
-        @Schema(title = "Size", description = "Number of records that changed.")
+        @Schema(title = "Size", description = """
+            Number of records that changed.""")
         private final Long size;
     }
 }

@@ -12,8 +12,12 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.moreThan;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -43,10 +47,13 @@ class UpsertTest {
     }
 
     private Upsert.UpsertBuilder<?, ?> upsert(WireMockRuntimeInfo info, Object from, String... keys) {
+        return upsertWithDefaultErrorMode(info, from, keys).errorMode(Property.ofValue(ErrorMode.CONTINUE));
+    }
+
+    private Upsert.UpsertBuilder<?, ?> upsertWithDefaultErrorMode(WireMockRuntimeInfo info, Object from, String... keys) {
         return Upsert.builder().id(IdUtils.create()).type(Upsert.class.getName())
             .baseUrl(Property.ofValue(TestSupport.url(info))).identityServiceUrl(Property.ofValue(TestSupport.url(info)))
             .clientId(Property.ofValue("c")).clientSecret(Property.ofValue("client-secret-value")).entity(Property.ofValue("Contact"))
-            .errorMode(Property.ofValue(ErrorMode.CONTINUE))
             .from(from).keyFields(Property.ofValue(List.of(keys)));
     }
 
@@ -152,6 +159,122 @@ class UpsertTest {
 
         assertThat(output.getFailed(), is(1));
         assertThat(TestSupport.readIon(runContext, output.getFailedRows()), hasSize(1));
+    }
+
+    // unverified against Creatio docs: the docs only say that $metadata returns XML, the CSDL shape below is the OData 4 standard one
+    private void stubMetadata(String properties) {
+        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).willReturn(okXml("""
+            <?xml version="1.0" encoding="utf-8"?>
+            <edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+              <edmx:DataServices>
+                <Schema Namespace="Terrasoft.Configuration" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+                  <EntityType Name="BaseEntity"><Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.Guid" Nullable="false"/></EntityType>
+                  <EntityType Name="Contact" BaseType="Terrasoft.Configuration.BaseEntity">%s</EntityType>
+                  <EntityContainer Name="Container"><EntitySet Name="Contact" EntityType="Terrasoft.Configuration.Contact"/></EntityContainer>
+                </Schema>
+              </edmx:DataServices>
+            </edmx:Edmx>""".formatted(properties))));
+    }
+
+    private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder okXml(String body) {
+        return com.github.tomakehurst.wiremock.client.WireMock.ok(body).withHeader("Content-Type", "application/xml");
+    }
+
+    @Test
+    void shouldQuoteGuidShapedValueInTextColumn(WireMockRuntimeInfo info) throws Exception {
+        stubMetadata("<Property Name=\"UsrExternalId\" Type=\"Edm.String\"/>");
+        stubLookup("(UsrExternalId eq '" + TestSupport.GUID_1 + "')", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+
+        var output = upsert(info, List.of(Map.of("UsrExternalId", TestSupport.GUID_1)), "UsrExternalId").build().run(runContextFactory.of());
+
+        assertThat(output.getCreated(), is(1));
+    }
+
+    @Test
+    void shouldLeaveGuidColumnUnquotedAndQuoteNumbersInTextColumn(WireMockRuntimeInfo info) throws Exception {
+        stubMetadata("<Property Name=\"AccountId\" Type=\"Edm.Guid\"/><Property Name=\"UsrCode\" Type=\"Edm.String\"/>");
+        stubLookup("(AccountId eq " + TestSupport.GUID_1 + " and UsrCode eq '5')", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+
+        var output = upsert(info, List.of(Map.of("AccountId", TestSupport.GUID_1, "UsrCode", 5)), "AccountId", "UsrCode").build().run(runContextFactory.of());
+
+        assertThat(output.getCreated(), is(1));
+    }
+
+    @Test
+    void shouldRejectValueThatDoesNotMatchTheColumnType(WireMockRuntimeInfo info) throws Exception {
+        stubMetadata("<Property Name=\"UsrNumber\" Type=\"Edm.Int32\"/>");
+        var runContext = runContextFactory.of();
+
+        var output = upsert(info, List.of(Map.of("UsrNumber", "1 or true")), "UsrNumber").build().run(runContext);
+
+        assertThat(output.getFailed(), is(1));
+        assertThat(String.valueOf(TestSupport.readIon(runContext, output.getFailedRows()).getFirst().get("error")), containsString("not a valid Edm.Int32"));
+        verify(0, getRequestedFor(urlPathEqualTo(CONTACT)));
+    }
+
+    @Test
+    void shouldReadMetadataOncePerRun(WireMockRuntimeInfo info) throws Exception {
+        stubMetadata("<Property Name=\"Email\" Type=\"Edm.String\"/>");
+        stubFor(get(urlPathEqualTo(CONTACT)).willReturn(okJson("{\"value\":[]}")));
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+
+        upsert(info, List.of(Map.of("Email", "a@x.com"), Map.of("Email", "b@x.com")), "Email").chunkSize(Property.ofValue(1)).build().run(runContextFactory.of());
+
+        verify(1, getRequestedFor(urlPathEqualTo("/0/odata/$metadata")));
+        verify(2, getRequestedFor(urlPathEqualTo(CONTACT)));
+    }
+
+    @Test
+    void shouldFallBackToGuessingWhenMetadataIsUnreadable(WireMockRuntimeInfo info) throws Exception {
+        stubFor(get(urlPathEqualTo("/0/odata/$metadata")).willReturn(okXml("<not-metadata/>")));
+        stubLookup("(UsrExternalId eq " + TestSupport.GUID_1 + ")", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+
+        var output = upsert(info, List.of(Map.of("UsrExternalId", TestSupport.GUID_1)), "UsrExternalId").build().run(runContextFactory.of());
+
+        assertThat(output.getCreated(), is(1));
+    }
+
+    @Test
+    void shouldSplitLookupWhenEncodedFilterIsTooLong(WireMockRuntimeInfo info) throws Exception {
+        stubFor(get(urlPathEqualTo(CONTACT)).willReturn(okJson("{\"value\":[]}")));
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(IntStream.generate(() -> 201).limit(60).toArray()))));
+        var rows = IntStream.range(0, 60).<Map<String, Object>>mapToObj(i -> Map.of("Email", "user-%d@example.com".formatted(i))).toList();
+
+        var output = upsert(info, rows, "Email").build().run(runContextFactory.of());
+
+        assertThat(output.getCreated(), is(60));
+        verify(moreThan(1), getRequestedFor(urlPathEqualTo(CONTACT)));
+    }
+
+    @Test
+    void shouldFailRowsOfAChunkWhoseLookupFailsWithContinue(WireMockRuntimeInfo info) throws Exception {
+        stubFor(get(urlPathEqualTo(CONTACT)).withQueryParam("$filter", equalTo("(Email eq 'a@x.com')")).willReturn(aResponse().withStatus(500)));
+        stubLookup("(Email eq 'b@x.com')", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+        var runContext = runContextFactory.of();
+
+        var output = upsert(info, List.of(Map.of("Email", "a@x.com"), Map.of("Email", "b@x.com")), "Email").chunkSize(Property.ofValue(1)).build().run(runContext);
+
+        assertThat(output.getFailed(), is(1));
+        assertThat(output.getCreated(), is(1));
+        assertThat(TestSupport.readIon(runContext, output.getFailedRows()).getFirst().get("status"), is(500));
+    }
+
+    @Test
+    void shouldStopAtFirstChunkWithErrorByDefault(WireMockRuntimeInfo info) {
+        stubLookup("(Email eq 'a@x.com')", "[]");
+        stubFor(post(urlPathEqualTo(BATCH)).willReturn(okJson(TestSupport.batchResponse(201))));
+        var runContext = runContextFactory.of();
+
+        var error = assertThrows(CreatioException.class, () -> upsertWithDefaultErrorMode(info, List.of(Map.of("Email", "a@x.com"), Map.of("Name", "no key")), "Email").build().run(runContext));
+
+        assertThat(error.getMessage(), containsString("Failed on 1 row(s)"));
+        assertThat(error.getMessage(), containsString("Missing or null key field(s): Email"));
+        assertThat(error.getMessage(), containsString("kestra://"));
+        verify(0, postRequestedFor(urlPathEqualTo(BATCH)));
     }
 
     @Test
