@@ -1,5 +1,6 @@
 package io.kestra.plugin.creatio;
 
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.kestra.core.junit.annotations.KestraTest;
@@ -20,6 +21,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.moreThan;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -176,8 +178,8 @@ class UpsertTest {
             </edmx:Edmx>""".formatted(properties))));
     }
 
-    private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder okXml(String body) {
-        return com.github.tomakehurst.wiremock.client.WireMock.ok(body).withHeader("Content-Type", "application/xml");
+    private static ResponseDefinitionBuilder okXml(String body) {
+        return ok(body).withHeader("Content-Type", "application/xml");
     }
 
     @Test

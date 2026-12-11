@@ -266,6 +266,10 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 // $skip is only needed when a whole page sits on the same timestamp.
                 skip = tracker.current().value().equals(before) ? skip + page.size() : 0;
             }
+            if (tracker.ignored() > 0) {
+                logger.warn("Ignored {} record(s) of {} whose '{}' is not a date-time with an offset such as 2026-01-01T10:00:00Z; choose a `watermarkField` of that type",
+                    tracker.ignored(), rEntity, rField);
+            }
             if (sink.size() == 0) {
                 return Optional.empty();
             }
@@ -286,6 +290,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         private String value;
         private Instant instant;
         private final Set<String> ids;
+        private int ignored;
 
         Tracker(Watermark previous, String field) {
             this.field = field;
@@ -303,6 +308,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 var rowValue = row.get(field) == null ? null : String.valueOf(row.get(field));
                 var rowInstant = parseInstant(rowValue);
                 if (rowInstant == null) {
+                    ignored++;
                     continue;
                 }
                 var id = String.valueOf(row.get("Id"));
@@ -319,6 +325,10 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 ids.add(id);
             }
             return kept;
+        }
+
+        int ignored() {
+            return ignored;
         }
 
         Watermark current() {

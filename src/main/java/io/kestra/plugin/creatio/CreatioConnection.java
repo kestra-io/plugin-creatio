@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import static io.kestra.plugin.creatio.BatchRequestBuilder.JSON_CONTENT_TYPE;
@@ -185,9 +187,7 @@ final class CreatioConnection implements Closeable {
 
     private Map<String, String> loadFieldTypes(String entity) {
         try {
-            var response = send("GET", odataUri("$metadata", Map.of()), null, Map.of("Accept", "application/xml"));
-            requireSuccess(response, "reading $metadata");
-            return EdmMetadata.fieldTypes(response.body(), entity);
+            return streamMetadata(entity);
         } catch (CreatioException e) {
             if (e.fatal()) {
                 throw e;
@@ -197,6 +197,43 @@ final class CreatioConnection implements Closeable {
             logger.warn("Could not parse the column types of {} from $metadata, falling back to guessing them from the values: {}", entity, e.getMessage());
         }
         return Map.of();
+    }
+
+    private Map<String, String> streamMetadata(String entity) throws Exception {
+        var uri = odataUri("$metadata", Map.of());
+        var reauthenticated = false;
+        while (true) {
+            authenticate();
+            var status = new AtomicInteger();
+            var types = new AtomicReference<Map<String, String>>();
+            var failure = new AtomicReference<Exception>();
+            try {
+                client.request(buildRequest("GET", uri, null, Map.of("Accept", "application/xml")), response -> {
+                    status.set(response.getStatus().getCode());
+                    if (status.get() < 200 || status.get() >= 300) {
+                        return;
+                    }
+                    try {
+                        types.set(EdmMetadata.fieldTypes(response.getBody(), entity));
+                    } catch (Exception e) {
+                        failure.set(e);
+                    }
+                });
+            } catch (Exception e) {
+                throw new CreatioException(redact("Could not reach Creatio at " + uri.getHost() + ": " + e.getMessage()), e);
+            }
+            if (status.get() == 401 && !reauthenticated) {
+                reauthenticated = true;
+                accessToken = null;
+                cookies.clear();
+                continue;
+            }
+            if (failure.get() != null) {
+                throw failure.get();
+            }
+            requireSuccess(new Response(status.get(), null), "reading $metadata");
+            return types.get();
+        }
     }
 
     void requireSuccess(Response response, String action) {
@@ -256,6 +293,10 @@ final class CreatioConnection implements Closeable {
     }
 
     private Response execute(String method, URI uri, String body, Map<String, String> extraHeaders) {
+        return call(buildRequest(method, uri, body, extraHeaders));
+    }
+
+    private HttpRequest buildRequest(String method, URI uri, String body, Map<String, String> extraHeaders) {
         var builder = HttpRequest.builder().uri(uri).method(method).addHeader("Accept", extraHeaders.getOrDefault("Accept", "application/json"));
         if (usesOAuth()) {
             builder.addHeader("Authorization", "Bearer " + accessToken);
@@ -273,7 +314,7 @@ final class CreatioConnection implements Closeable {
             builder.addHeader("Content-Type", JSON_CONTENT_TYPE);
             builder.body(HttpRequest.StringRequestBody.builder().content(body).contentType("application/json").charset(StandardCharsets.UTF_8).build());
         }
-        return call(builder.build());
+        return builder.build();
     }
 
     private Response call(HttpRequest request) {

@@ -3,10 +3,17 @@ package io.kestra.plugin.creatio;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.executions.LogEntry;
+import io.kestra.core.queues.QueueFactoryInterface;
+import io.kestra.core.queues.QueueInterface;
+import io.kestra.core.utils.Await;
+import io.kestra.core.utils.TestsUtils;
+import org.slf4j.event.Level;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -46,6 +54,10 @@ class TriggerTest {
 
     @Inject
     private RunContextFactory runContextFactory;
+
+    @Inject
+    @Named(QueueFactoryInterface.WORKERTASKLOG_NAMED)
+    private QueueInterface<LogEntry> logQueue;
 
     @BeforeEach
     void setUp() {
@@ -175,13 +187,22 @@ class TriggerTest {
     }
 
     @Test
-    void shouldIgnoreRowsWhoseWatermarkIsNotADateTime(WireMockRuntimeInfo info) throws Exception {
-        stubFor(get(urlPathEqualTo("/0/odata/Contact")).willReturn(okJson("{\"value\":[{\"Id\":\"1\",\"ModifiedOn\":\"not a date\"}]}")));
+    void shouldIgnoreRowsWhoseWatermarkIsNotADateTimeAndWarnOnce(WireMockRuntimeInfo info) throws Exception {
+        stubFor(get(urlPathEqualTo("/0/odata/Contact")).willReturn(okJson("{\"value\":[{\"Id\":\"1\",\"ModifiedOn\":\"2026-01-01T10:00:00\"},{\"Id\":\"2\",\"ModifiedOn\":\"not a date\"}]}")));
         var trigger = trigger(info);
         var ctx = TestSupport.triggerContext(runContextFactory, trigger);
         trigger.evaluate(ctx.getKey(), ctx.getValue());
+        var logs = new CopyOnWriteArrayList<LogEntry>();
+        TestsUtils.receive(logQueue, entry -> logs.add(entry.getLeft()));
 
         assertThat(trigger.evaluate(ctx.getKey(), ctx.getValue()).isPresent(), is(false));
+
+        Await.until(() -> logs.stream().anyMatch(entry -> entry.getLevel() == Level.WARN), Duration.ofMillis(50), Duration.ofSeconds(5));
+        var warnings = logs.stream().filter(entry -> entry.getLevel() == Level.WARN).map(LogEntry::getMessage).toList();
+        assertThat(warnings, hasSize(1));
+        assertThat(warnings.getFirst(), containsString("Ignored 2 record(s)"));
+        assertThat(warnings.getFirst(), containsString("'ModifiedOn'"));
+        assertThat(warnings.getFirst(), containsString("date-time with an offset"));
     }
 
     @Test
