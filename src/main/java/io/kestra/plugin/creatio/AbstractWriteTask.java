@@ -1,0 +1,80 @@
+package io.kestra.plugin.creatio;
+
+import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContext;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import lombok.Builder;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.ToString;
+import lombok.experimental.SuperBuilder;
+import reactor.core.Exceptions;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.Map;
+
+@SuperBuilder
+@ToString
+@EqualsAndHashCode
+@Getter
+@NoArgsConstructor
+public abstract class AbstractWriteTask extends AbstractEntityTask {
+    @Schema(
+        title = "Error mode",
+        description = """
+            `FAIL` stops at the first chunk that holds an error and fails the task; nothing from that chunk is guaranteed to be written. \
+            `CONTINUE` processes every row and reports the failed ones in `failedRows`. Defaults to `FAIL`."""
+    )
+    @Builder.Default
+    @PluginProperty(group = "reliability")
+    protected Property<ErrorMode> errorMode = Property.ofValue(ErrorMode.FAIL);
+
+    @Schema(
+        title = "Chunk size",
+        description = "Number of rows sent in one `$batch` request. Between 1 and 100, which is the maximum number of sub-requests Creatio accepts in a batch. Defaults to 100."
+    )
+    @Builder.Default
+    @PluginProperty(group = "processing")
+    protected Property<@Min(1) @Max(100) Integer> chunkSize = Property.ofValue(BatchRequestBuilder.MAX_SUB_REQUESTS);
+
+    @FunctionalInterface
+    protected interface ChunkHandler {
+        void handle(List<Map<String, Object>> chunk) throws Exception;
+    }
+
+    protected int renderChunkSize(RunContext runContext) throws IllegalVariableEvaluationException {
+        var size = runContext.render(chunkSize).as(Integer.class).orElse(BatchRequestBuilder.MAX_SUB_REQUESTS);
+        if (size < 1 || size > BatchRequestBuilder.MAX_SUB_REQUESTS) {
+            throw new IllegalArgumentException("`chunkSize` must be between 1 and " + BatchRequestBuilder.MAX_SUB_REQUESTS + ", got " + size);
+        }
+        return size;
+    }
+
+    protected ErrorMode renderErrorMode(RunContext runContext) throws IllegalVariableEvaluationException {
+        return runContext.render(errorMode).as(ErrorMode.class).orElse(ErrorMode.FAIL);
+    }
+
+    protected static void forEachChunk(Flux<Map<String, Object>> rows, int size, ChunkHandler handler) throws Exception {
+        try {
+            rows.buffer(size)
+                .concatMap(chunk -> Mono.fromCallable(() -> {
+                    handler.handle(chunk);
+                    return chunk.size();
+                }), 1)
+                .blockLast();
+        } catch (RuntimeException e) {
+            var cause = Exceptions.unwrap(e);
+            if (cause instanceof Exception exception) {
+                throw exception;
+            }
+            throw e;
+        }
+    }
+}

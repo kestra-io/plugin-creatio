@@ -39,14 +39,19 @@
 
 ## Why
 
-- What user problem does this solve? Teams need a concrete starting point for building and validating new Kestra plugins without recreating the same project scaffolding from scratch.
-- Why would a team adopt this plugin in a workflow? It gives plugin authors a ready-made reference repo they can adapt alongside their own build, test, and publishing workflow.
-- What operational/business outcome does it enable? It shortens plugin delivery time, reduces setup mistakes, and makes internal or partner plugin development more repeatable.
+- Teams that keep Creatio in sync with a warehouse (Snowflake, BigQuery, Postgres...) usually run a separate reverse-ETL tool or hand-write HTTP calls that handle OAuth tokens, paging and batching.
+- This plugin does it from a Kestra flow: query records, or create, update, upsert and delete them in bulk, and react to changes.
 
 ## What
 
-- Provides plugin components under `io.kestra.plugin.creatio`.
-- Includes classes such as `Example`, `Trigger`.
+Tasks and triggers under `io.kestra.plugin.creatio`, over the Creatio OData 4 API:
+
+- `Query`: read records with filter, select, order and paging (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`).
+- `Upsert`: create or update rows matched on `keyFields`, through chunked `$batch` requests, with per-row error reporting.
+- `Create`, `Update`, `Delete`: bulk writes through `$batch`.
+- `Trigger`: polls an entity for changed records, with a watermark in the namespace KV Store.
+
+Authentication is OAuth 2.0 client credentials (default) or forms authentication. See `src/main/resources/doc/io.kestra.plugin.creatio.md` for details.
 
 ## Running Kestra locally with this plugin
 
