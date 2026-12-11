@@ -20,7 +20,8 @@ public abstract class AbstractEntityTask extends AbstractCreatioTask {
     @Schema(
         title = "Entity",
         description = """
-            Name of the OData collection to work on, standard or custom, for example `Contact`, `Account` or `UsrMyObject`."""
+            Name of the entity to work on, standard or custom, for example `Contact`, `Account` or `UsrMyObject`. \
+            With `odataVersion: V3` the `Collection` suffix is added for you (`Contact` becomes `ContactCollection`), unless the name already ends with it."""
     )
     @NotNull
     @PluginProperty(group = "main")

@@ -33,7 +33,8 @@ import java.util.Map;
     title = "Create or update Creatio records from rows",
     description = """
         OData has no upsert by alternate key, so for each chunk of rows the task first looks up existing records with one `$filter` query on `keyFields`, \
-        then sends a single `$batch`: `PATCH` for rows that match one record and `POST` for rows that match none.
+        then sends a single `$batch`: `PATCH` for rows that match one record and `POST` for rows that match none. \
+        With `odataVersion: V3` there is no `$batch`: each row is its own `PATCH` or `POST` request.
 
         A row is reported as failed, never written, when a key field is missing or null, when its key matches more than one record, \
         or when another row of the same chunk has the same key.
@@ -122,8 +123,9 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
 
         try (var connection = CreatioConnection.open(runContext, this)) {
             var session = new WriteSession(runContext, connection, rErrorMode);
+            var rCollection = connection.collection(rEntity);
             forEachChunk(Data.from(from).read(runContext), rChunkSize, chunk -> {
-                upsertChunk(connection, session, rEntity, rKeyFields, rMapping, chunk);
+                upsertChunk(connection, session, rCollection, rKeyFields, rMapping, chunk);
                 session.endChunk();
             });
             return Output.builder()
@@ -156,7 +158,7 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
                 continue;
             }
             try {
-                candidates.add(new Candidate(source, mapped, signature, ODataFilter.keyCondition(keys, mapped, types)));
+                candidates.add(new Candidate(source, mapped, signature, ODataFilter.keyCondition(connection.dialect(), keys, mapped, types)));
             } catch (IllegalArgumentException e) {
                 session.rowError(source, e.getMessage());
             }
@@ -178,7 +180,7 @@ public class Upsert extends AbstractWriteTask implements RunnableTask<Upsert.Out
                 var body = new LinkedHashMap<>(candidate.mapped());
                 body.remove("Id");
                 ops.add(new WriteSession.Op(WriteSession.Kind.UPDATE, candidate.source(),
-                    new BatchRequestBuilder.SubRequest("PATCH", entity + "(" + matches.getFirst() + ")", body)));
+                    new BatchRequestBuilder.SubRequest("PATCH", connection.dialect().recordPath(entity, matches.getFirst()), body)));
             } else {
                 ops.add(new WriteSession.Op(WriteSession.Kind.CREATE, candidate.source(),
                     new BatchRequestBuilder.SubRequest("POST", entity, candidate.mapped())));

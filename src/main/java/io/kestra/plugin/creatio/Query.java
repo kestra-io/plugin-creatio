@@ -60,6 +60,28 @@ import java.util.Map;
                     type: io.kestra.plugin.core.log.Log
                     message: "Found {{ outputs.list_accounts.size }} accounts"
                 """
+        ),
+        @Example(
+            title = "Query contacts from the OData 3 service",
+            full = true,
+            code = """
+                id: creatio_query_contacts_odata3
+                namespace: company.team
+
+                tasks:
+                  - id: list_contacts
+                    type: io.kestra.plugin.creatio.Query
+                    baseUrl: "{{ secret('CREATIO_URL') }}"
+                    odataVersion: V3
+                    username: "{{ secret('CREATIO_USERNAME') }}"
+                    password: "{{ secret('CREATIO_PASSWORD') }}"
+                    entity: Contact
+                    select:
+                      - Id
+                      - Name
+                    filter: "substringof('Smith', Name)"
+                    fetchType: FETCH
+                """
         )
     }
 )
@@ -125,7 +147,7 @@ public class Query extends AbstractEntityTask implements RunnableTask<Query.Outp
 
         var sink = new RowSink(runContext, rFetchType);
         try (var connection = CreatioConnection.open(runContext, this)) {
-            ODataPager.read(connection, rEntity, spec, sink::accept);
+            ODataPager.read(connection, connection.collection(rEntity), spec, sink::accept);
         }
         runContext.logger().info("Fetched {} record(s) from {}", sink.size(), rEntity);
 

@@ -52,7 +52,7 @@ import java.util.Set;
     title = "Trigger a flow when Creatio records change",
     description = """
         Polls an OData collection for records whose `watermarkField` (`ModifiedOn` by default) is at or after the last watermark, and starts one execution with all of them. \
-        The watermark is kept in the namespace KV Store under `creatio_watermark_<flow id length>_<flow id>_<trigger id>`, so you can reset it by deleting that key. \
+        With `odataVersion: V3` the watermark is sent as a `datetime'...'` literal in UTC. The watermark is kept in the namespace KV Store under `creatio_watermark_<flow id length>_<flow id>_<trigger id>`, so you can reset it by deleting that key. \
         The first poll only records the current time as watermark and starts nothing, so existing records are never replayed. \
         Each poll delivers at most `maxRecords` records (1,000 by default) and the rest comes with the next poll. The watermark moves forward only once an execution has been created, and the ids of the records found at the watermark are kept to avoid delivering them twice."""
 )
@@ -107,12 +107,22 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(
         title = "OData path",
         description = """
-            Path of the OData 4 service, relative to `baseUrl`. Defaults to `/0/odata`, used by .NET Framework instances. \
-            Instances running on .NET usually serve `/odata` instead."""
+            Path of the OData service, relative to `baseUrl`. Defaults to `/0/odata` with `V4`, used by .NET Framework instances; instances running on .NET usually serve `/odata` instead. \
+            Defaults to `/0/ServiceModel/EntityDataService.svc` with `V3`."""
+    )
+    @PluginProperty(group = "connection")
+    private Property<String> odataPath;
+
+    @Schema(
+        title = "OData version",
+        description = """
+            Version of the Creatio OData service: `V4` (default) or `V3`. \
+            `V3` talks to the legacy OData 3 service (Atom XML), where each row is written with its own request instead of a `$batch`, \
+            and `entity` gets the `Collection` suffix. Filters, `orderBy` and `expand` must then use OData 3 syntax, for example `substringof('Acme', Name)` instead of `contains(Name, 'Acme')`."""
     )
     @Builder.Default
     @PluginProperty(group = "connection")
-    private Property<String> odataPath = Property.ofValue(CreatioConnection.DEFAULT_ODATA_PATH);
+    private Property<ODataVersion> odataVersion = Property.ofValue(ODataVersion.V4);
 
     @Schema(
         title = "Identity Service URL",
@@ -156,7 +166,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     private HttpConfiguration options;
 
     @Schema(title = "Entity", description = """
-        Name of the OData collection to poll, for example `Contact`.""")
+        Name of the entity to poll, for example `Contact`. With `odataVersion: V3` the `Collection` suffix is added for you.""")
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> entity;
@@ -250,12 +260,12 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             var tracker = new Tracker(previous, rField);
             var skip = 0;
             while (sink.size() < rMaxRecords) {
-                var condition = rField + " ge " + tracker.current().value();
+                var condition = rField + " ge " + connection.dialect().dateTimeLiteral(tracker.current().value());
                 if (StringUtils.isNotBlank(rFilter)) {
                     condition = "(" + condition + ") and (" + rFilter + ")";
                 }
                 var spec = new ODataPager.QuerySpec(condition, rSelect, null, rField + " asc", null, rPageSize);
-                var page = ODataPager.page(connection, rEntity, spec, rPageSize, skip);
+                var page = ODataPager.page(connection, connection.collection(rEntity), spec, rPageSize, skip);
 
                 var before = tracker.current().value();
                 sink.accept(tracker.keepNew(page, rMaxRecords - (int) sink.size()));

@@ -25,18 +25,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
-import static io.kestra.plugin.creatio.BatchRequestBuilder.JSON_CONTENT_TYPE;
-
 final class CreatioConnection implements Closeable {
-    static final String DEFAULT_ODATA_PATH = "/0/odata";
-
     private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
     private static final Pattern ENTITY_NAME = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
     private static final int MAX_RETRIES = 3;
     private static final long BACKOFF_MILLIS = 500;
     private static final List<String> CSRF_COOKIES = List.of("CRT_CSRF", "BPMCSRF");
 
-    record Response(int status, String body) {
+    record Response(int status, String body, String location) {
+        Response(int status, String body) {
+            this(status, body, null);
+        }
+
         boolean ok() {
             return status >= 200 && status < 300;
         }
@@ -56,6 +56,7 @@ final class CreatioConnection implements Closeable {
     private final Logger logger;
     private final HttpClient client;
     private final URI baseUri;
+    private final ODataDialect dialect;
     private final String odataRoot;
     private final String identityServiceUrl;
     private final String clientId;
@@ -69,12 +70,13 @@ final class CreatioConnection implements Closeable {
     private String csrfName;
     private String csrfValue;
 
-    private CreatioConnection(RunContext runContext, HttpClient client, URI baseUri, String odataPath, String identityServiceUrl,
+    private CreatioConnection(RunContext runContext, HttpClient client, URI baseUri, ODataDialect dialect, String odataPath, String identityServiceUrl,
                               String clientId, String clientSecret, String username, String password) {
         this.logger = runContext.logger();
         this.client = client;
         this.baseUri = baseUri;
-        this.odataRoot = StringUtils.stripEnd(baseUri.toString(), "/") + "/" + StringUtils.strip(odataPath, "/");
+        this.dialect = dialect;
+        this.odataRoot = StringUtils.stripEnd(baseUri.toString(), "/") + "/" + StringUtils.strip(StringUtils.defaultIfBlank(odataPath, dialect.defaultPath()), "/");
         this.identityServiceUrl = identityServiceUrl;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
@@ -92,7 +94,8 @@ final class CreatioConnection implements Closeable {
             throw new IllegalArgumentException("`baseUrl` must start with http:// or https://, got: " + rBaseUrl);
         }
 
-        var rOdataPath = runContext.render(properties.getOdataPath()).as(String.class).orElse(DEFAULT_ODATA_PATH);
+        var dialect = runContext.render(properties.getOdataVersion()).as(ODataVersion.class).orElse(ODataVersion.V4).dialect();
+        var rOdataPath = render(runContext, properties.getOdataPath());
         var rClientId = render(runContext, properties.getClientId());
         var rClientSecret = render(runContext, properties.getClientSecret());
         var rIdentityUrl = render(runContext, properties.getIdentityServiceUrl());
@@ -111,7 +114,7 @@ final class CreatioConnection implements Closeable {
         configuration.setAllowFailed(Property.ofValue(true));
         var client = HttpClient.builder().runContext(runContext).configuration(configuration).build();
 
-        return new CreatioConnection(runContext, client, baseUri, rOdataPath, StringUtils.stripEnd(StringUtils.defaultString(rIdentityUrl).trim(), "/"),
+        return new CreatioConnection(runContext, client, baseUri, dialect, rOdataPath, StringUtils.stripEnd(StringUtils.defaultString(rIdentityUrl).trim(), "/"),
             rClientId, rClientSecret, rUsername, rPassword);
     }
 
@@ -124,6 +127,18 @@ final class CreatioConnection implements Closeable {
             throw new IllegalArgumentException("`entity` must be an OData collection name such as Contact or UsrMyObject, got: " + entity);
         }
         return entity;
+    }
+
+    ODataDialect dialect() {
+        return dialect;
+    }
+
+    Logger logger() {
+        return logger;
+    }
+
+    String collection(String entity) {
+        return dialect.collection(entity);
     }
 
     boolean usesOAuth() {
@@ -170,8 +185,12 @@ final class CreatioConnection implements Closeable {
         return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
-    Response post(String path, String body) {
-        return send("POST", odataUri(path, Map.of()), body, Map.of());
+    Response request(String method, String path, String body) {
+        return send(method, odataUri(path, Map.of()), body, Map.of());
+    }
+
+    List<BatchRequestBuilder.SubResult> write(List<BatchRequestBuilder.SubRequest> requests, boolean continueOnError) {
+        return dialect.write(this, requests, continueOnError);
     }
 
     List<BatchRequestBuilder.SubResult> batch(List<BatchRequestBuilder.SubRequest> requests, boolean continueOnError) {
@@ -246,20 +265,20 @@ final class CreatioConnection implements Closeable {
         if (response.ok()) {
             return;
         }
-        var detail = BatchRequestBuilder.errorMessage(safeJson(response.body()));
+        var detail = dialect.errorMessage(response.body());
         var tooLong = response.status() == 414 || (response.status() == 404 && StringUtils.contains(response.body(), "404.15"));
         var message = tooLong ? "Creatio refused " + action + " because the request URL is too long. Lower `chunkSize`" : switch (response.status()) {
             case 401 -> "Creatio rejected the credentials for " + action + " (HTTP 401) even after authenticating again. Check the OAuth client or user and its permissions";
             case 403 -> usesOAuth()
                 ? "Creatio refused " + action + " (HTTP 403). Check that the technical user linked to the OAuth client can access this object"
                 : "Creatio refused " + action + " (HTTP 403). With forms authentication this usually means an invalid CSRF value; the header sent was '" + csrfName + "'. Check the user's permissions as well";
-            case 404 -> "Creatio returned HTTP 404 for " + action + ". Check the entity (collection) name and `odataPath` (/0/odata on .NET Framework instances, /odata on .NET)";
+            case 404 -> "Creatio returned HTTP 404 for " + action + ". " + dialect.notFoundHint();
             default -> "Creatio returned HTTP " + response.status() + " for " + action;
         };
         throw new CreatioException(redact(message + ": " + detail), response.status(), response.status() == 401, null);
     }
 
-    private static JsonNode safeJson(String body) {
+    static JsonNode safeJson(String body) {
         try {
             return StringUtils.isBlank(body) ? null : MAPPER.readTree(body);
         } catch (IOException e) {
@@ -303,7 +322,7 @@ final class CreatioConnection implements Closeable {
     }
 
     private HttpRequest buildRequest(String method, URI uri, String body, Map<String, String> extraHeaders) {
-        var builder = HttpRequest.builder().uri(uri).method(method).addHeader("Accept", extraHeaders.getOrDefault("Accept", "application/json"));
+        var builder = HttpRequest.builder().uri(uri).method(method).addHeader("Accept", extraHeaders.getOrDefault("Accept", dialect.acceptHeader()));
         if (usesOAuth()) {
             builder.addHeader("Authorization", "Bearer " + accessToken);
         } else {
@@ -317,7 +336,7 @@ final class CreatioConnection implements Closeable {
             }
         });
         if (body != null) {
-            builder.addHeader("Content-Type", JSON_CONTENT_TYPE);
+            builder.addHeader("Content-Type", dialect.contentType());
             builder.body(HttpRequest.StringRequestBody.builder().content(body).contentType("application/json").charset(StandardCharsets.UTF_8).build());
         }
         return builder.build();
@@ -326,7 +345,7 @@ final class CreatioConnection implements Closeable {
     private Response call(HttpRequest request) {
         try {
             var response = client.request(request, String.class);
-            return new Response(response.getStatus().getCode(), response.getBody());
+            return new Response(response.getStatus().getCode(), response.getBody(), response.getHeaders().firstValue("location").orElse(null));
         } catch (Exception e) {
             throw new CreatioException(redact("Could not reach Creatio at " + request.getUri().getHost() + ": " + e.getMessage()), e);
         }

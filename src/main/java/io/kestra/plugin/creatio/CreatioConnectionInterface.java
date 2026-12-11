@@ -8,6 +8,8 @@ public interface CreatioConnectionInterface {
 
     Property<String> getOdataPath();
 
+    Property<ODataVersion> getOdataVersion();
+
     Property<String> getIdentityServiceUrl();
 
     Property<String> getClientId();

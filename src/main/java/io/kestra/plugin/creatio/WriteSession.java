@@ -58,7 +58,7 @@ final class WriteSession {
         }
         List<BatchRequestBuilder.SubResult> results;
         try {
-            results = connection.batch(ops.stream().map(Op::request).toList(), continueOnError);
+            results = connection.write(ops.stream().map(Op::request).toList(), continueOnError);
         } catch (CreatioException e) {
             failChunk(ops.stream().map(Op::row).toList(), e);
             return;

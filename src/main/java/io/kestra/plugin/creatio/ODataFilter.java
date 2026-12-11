@@ -64,7 +64,7 @@ final class ODataFilter {
         }
     }
 
-    private static String quote(String text) {
+    static String quote(String text) {
         return "'" + text.replace("'", "''") + "'";
     }
 
@@ -80,11 +80,11 @@ final class ODataFilter {
         return quote(text);
     }
 
-    static String keyCondition(List<String> keyFields, Map<String, Object> row, Map<String, String> types) {
+    static String keyCondition(ODataDialect dialect, List<String> keyFields, Map<String, Object> row, Map<String, String> types) {
         var parts = new ArrayList<String>();
         for (var field : keyFields) {
             try {
-                parts.add(field + " eq " + literal(row.get(field), types.get(field)));
+                parts.add(field + " eq " + dialect.literal(row.get(field), types.get(field)));
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException("Key field " + field + ": " + e.getMessage(), e);
             }

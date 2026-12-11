@@ -28,7 +28,7 @@ import java.util.Map;
     title = "Create Creatio records",
     description = """
         Creates one record per input row with `POST` sub-requests grouped in `$batch` requests of at most 100. \
-        Use `Upsert` instead to avoid duplicates when records may already exist."""
+        With `odataVersion: V3` each row is its own `POST` request instead. Use `Upsert` instead to avoid duplicates when records may already exist."""
 )
 @Plugin(
     examples = {
@@ -72,9 +72,10 @@ public class Create extends AbstractWriteTask implements RunnableTask<Create.Out
 
         try (var connection = CreatioConnection.open(runContext, this)) {
             var session = new WriteSession(runContext, connection, rErrorMode);
+            var rCollection = connection.collection(rEntity);
             forEachChunk(Data.from(from).read(runContext), rChunkSize, chunk -> {
                 var ops = chunk.stream()
-                    .map(row -> new WriteSession.Op(WriteSession.Kind.CREATE, row, new BatchRequestBuilder.SubRequest("POST", rEntity, row)))
+                    .map(row -> new WriteSession.Op(WriteSession.Kind.CREATE, row, new BatchRequestBuilder.SubRequest("POST", rCollection, row)))
                     .toList();
                 session.execute(ops);
                 session.endChunk();

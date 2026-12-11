@@ -27,7 +27,7 @@ import java.util.LinkedHashMap;
 @Schema(
     title = "Update Creatio records",
     description = """
-        Updates records by `Id` with `PATCH` sub-requests grouped in `$batch` requests of at most 100. \
+        Updates records by `Id` with `PATCH` sub-requests grouped in `$batch` requests of at most 100, or one `PATCH` request per row with `odataVersion: V3`. \
         Each input row must carry the `Id` of the record; the other columns are the fields to change. A row without a valid `Id` is reported as failed."""
 )
 @Plugin(
@@ -69,6 +69,7 @@ public class Update extends AbstractWriteTask implements RunnableTask<Update.Out
 
         try (var connection = CreatioConnection.open(runContext, this)) {
             var session = new WriteSession(runContext, connection, rErrorMode);
+            var rCollection = connection.collection(rEntity);
             forEachChunk(Data.from(from).read(runContext), rChunkSize, chunk -> {
                 var ops = new ArrayList<WriteSession.Op>();
                 for (var row : chunk) {
@@ -79,7 +80,7 @@ public class Update extends AbstractWriteTask implements RunnableTask<Update.Out
                     }
                     var body = new LinkedHashMap<>(row);
                     body.remove("Id");
-                    ops.add(new WriteSession.Op(WriteSession.Kind.UPDATE, row, new BatchRequestBuilder.SubRequest("PATCH", rEntity + "(" + id + ")", body)));
+                    ops.add(new WriteSession.Op(WriteSession.Kind.UPDATE, row, new BatchRequestBuilder.SubRequest("PATCH", connection.dialect().recordPath(rCollection, String.valueOf(id)), body)));
                 }
                 session.execute(ops);
                 session.endChunk();

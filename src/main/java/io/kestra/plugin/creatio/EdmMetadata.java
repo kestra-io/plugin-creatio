@@ -21,7 +21,7 @@ final class EdmMetadata {
     }
 
     // One streaming pass: the EntityContainer comes after the types in CSDL, so every type is kept until the entity set is known.
-    // The XML shape follows the OData 4 CSDL; Creatio's docs only say that $metadata returns XML.
+    // Elements are matched by local name, so both the OData 4 CSDL and the OData 3 EDMX namespaces work; Creatio's docs only say that $metadata returns XML.
     static Map<String, String> fieldTypes(InputStream xml, String entitySet) throws XMLStreamException {
         var factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);

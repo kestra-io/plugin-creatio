@@ -28,7 +28,7 @@ import java.util.List;
 @Schema(
     title = "Delete Creatio records",
     description = """
-        Deletes records by `Id` with `DELETE` sub-requests grouped in `$batch` requests of at most 100."""
+        Deletes records by `Id` with `DELETE` sub-requests grouped in `$batch` requests of at most 100, or one `DELETE` request per record with `odataVersion: V3`."""
 )
 @Plugin(
     examples = {
@@ -69,6 +69,7 @@ public class Delete extends AbstractWriteTask implements RunnableTask<Delete.Out
 
         try (var connection = CreatioConnection.open(runContext, this)) {
             var session = new WriteSession(runContext, connection, rErrorMode);
+            var rCollection = connection.collection(rEntity);
             for (var start = 0; start < rIds.size(); start += rChunkSize) {
                 var ops = new ArrayList<WriteSession.Op>();
                 for (var id : rIds.subList(start, Math.min(start + rChunkSize, rIds.size()))) {
@@ -78,7 +79,7 @@ public class Delete extends AbstractWriteTask implements RunnableTask<Delete.Out
                         session.rowError(row, "`" + id + "` is not a valid Id (GUID)");
                         continue;
                     }
-                    ops.add(new WriteSession.Op(WriteSession.Kind.DELETE, row, new BatchRequestBuilder.SubRequest("DELETE", rEntity + "(" + id + ")", null)));
+                    ops.add(new WriteSession.Op(WriteSession.Kind.DELETE, row, new BatchRequestBuilder.SubRequest("DELETE", connection.dialect().recordPath(rCollection, id), null)));
                 }
                 session.execute(ops);
                 session.endChunk();

@@ -25,7 +25,7 @@ class ODataFilterTest {
 
     @Test
     void shouldBuildCompositeCondition() {
-        assertThat(ODataFilter.keyCondition(List.of("A", "B"), Map.of("A", "x", "B", 2), Map.of()), is("(A eq 'x' and B eq 2)"));
+        assertThat(ODataFilter.keyCondition(new ODataV4Dialect(), List.of("A", "B"), Map.of("A", "x", "B", 2), Map.of()), is("(A eq 'x' and B eq 2)"));
     }
 
     @Test

@@ -1,7 +1,5 @@
 package io.kestra.plugin.creatio;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import io.kestra.core.serializers.JacksonMapper;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -9,13 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// Creatio returns at most 20,000 records per response; an @odata.nextLink is followed only if Creatio sends one.
+// Creatio returns at most 20,000 records per response; a next-page link (@odata.nextLink, or link rel="next" in OData 3) is followed only if Creatio sends one.
 final class ODataPager {
     static final int MAX_PAGE_SIZE = 20_000;
     static final int DEFAULT_PAGE_SIZE = 1_000;
-
-    private static final TypeReference<Map<String, Object>> ROW = new TypeReference<>() {
-    };
 
     private ODataPager() {
     }
@@ -31,11 +26,7 @@ final class ODataPager {
     static List<Map<String, Object>> page(CreatioConnection connection, String entity, QuerySpec spec, int top, int skip) {
         var response = connection.get(entity, params(spec, top, skip));
         connection.requireSuccess(response, "reading " + entity);
-        var rows = new ArrayList<Map<String, Object>>();
-        for (var item : response.json().path("value")) {
-            rows.add(JacksonMapper.ofJson().convertValue(item, ROW));
-        }
-        return rows;
+        return connection.dialect().parsePage(response).rows();
     }
 
     static long read(CreatioConnection connection, String entity, QuerySpec spec, PageConsumer consumer) throws Exception {
@@ -46,14 +37,14 @@ final class ODataPager {
             var pageTop = spec.top() == null ? spec.pageSize() : (int) Math.min(spec.pageSize(), spec.top() - fetched);
             var response = nextLink != null ? connection.getNextLink(nextLink) : connection.get(entity, params(spec, pageTop, skip));
             connection.requireSuccess(response, "reading " + entity);
-            var root = response.json();
+            var page = connection.dialect().parsePage(response);
 
             var rows = new ArrayList<Map<String, Object>>();
-            for (var item : root.path("value")) {
+            for (var item : page.rows()) {
                 if (spec.top() != null && fetched + rows.size() >= spec.top()) {
                     break;
                 }
-                rows.add(JacksonMapper.ofJson().convertValue(item, ROW));
+                rows.add(item);
             }
             if (!rows.isEmpty()) {
                 consumer.accept(rows);
@@ -63,7 +54,7 @@ final class ODataPager {
             if (spec.top() != null && fetched >= spec.top()) {
                 return fetched;
             }
-            var link = root.path("@odata.nextLink").asText(null);
+            var link = page.nextLink();
             if (StringUtils.isNotBlank(link)) {
                 nextLink = link;
                 continue;

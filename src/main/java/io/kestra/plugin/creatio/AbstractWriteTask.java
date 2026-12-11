@@ -39,7 +39,8 @@ public abstract class AbstractWriteTask extends AbstractEntityTask {
     @Schema(
         title = "Chunk size",
         description = """
-            Number of rows sent in one `$batch` request. Between 1 and 100, which is the maximum number of sub-requests Creatio accepts in a batch. Defaults to 100."""
+            Number of rows sent in one `$batch` request. Between 1 and 100, which is the maximum number of sub-requests Creatio accepts in a batch. Defaults to 100. \
+            With `odataVersion: V3` there is no `$batch`: every row is its own request, and the chunk only groups rows for the `Upsert` lookup and for `errorMode`."""
     )
     @Builder.Default
     @PluginProperty(group = "processing")

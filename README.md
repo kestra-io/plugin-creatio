@@ -51,6 +51,8 @@ Tasks and triggers under `io.kestra.plugin.creatio`, over the Creatio OData 4 AP
 - `Create`, `Update`, `Delete`: bulk writes through `$batch`.
 - `Trigger`: polls an entity for changed records, with a watermark in the namespace KV Store.
 
+All of them work with the OData 4 service (default) and with the legacy OData 3 service (`odataVersion: V3`), where each row is written with its own request because there is no `$batch`.
+
 Authentication is OAuth 2.0 client credentials (default) or forms authentication. See `src/main/resources/doc/io.kestra.plugin.creatio.md` for details.
 
 ## Running Kestra locally with this plugin

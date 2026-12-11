@@ -31,12 +31,22 @@ public abstract class AbstractCreatioTask extends Task implements CreatioConnect
     @Schema(
         title = "OData path",
         description = """
-            Path of the OData 4 service, relative to `baseUrl`. Defaults to `/0/odata`, used by .NET Framework instances. \
-            Instances running on .NET usually serve `/odata` instead."""
+            Path of the OData service, relative to `baseUrl`. Defaults to `/0/odata` with `V4`, used by .NET Framework instances; instances running on .NET usually serve `/odata` instead. \
+            Defaults to `/0/ServiceModel/EntityDataService.svc` with `V3`."""
+    )
+    @PluginProperty(group = "connection")
+    protected Property<String> odataPath;
+
+    @Schema(
+        title = "OData version",
+        description = """
+            Version of the Creatio OData service: `V4` (default) or `V3`. \
+            `V3` talks to the legacy OData 3 service (Atom XML), where each row is written with its own request instead of a `$batch`, \
+            and `entity` gets the `Collection` suffix. Filters, `orderBy` and `expand` must then use OData 3 syntax, for example `substringof('Acme', Name)` instead of `contains(Name, 'Acme')`."""
     )
     @Builder.Default
     @PluginProperty(group = "connection")
-    protected Property<String> odataPath = Property.ofValue(CreatioConnection.DEFAULT_ODATA_PATH);
+    protected Property<ODataVersion> odataVersion = Property.ofValue(ODataVersion.V4);
 
     @Schema(
         title = "Identity Service URL",
