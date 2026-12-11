@@ -16,11 +16,11 @@ Every task and trigger needs `baseUrl`, the URL of the Creatio instance. Keep cr
 All entity tasks take `entity`, the OData collection name (standard like `Contact`, or custom like `UsrMyObject`).
 
 - `Query`: reads records with `filter`, `select`, `expand`, `orderBy` and `top`. Paging uses `$top`/`$skip` (`pageSize` up to 20,000, Creatio's limit per response) and always sorts by `Id` last. `fetchType` is `FETCH`, `FETCH_ONE`, `STORE` or `NONE`; prefer `STORE` for large results.
-- `Upsert`: takes `from` (inline rows or a `kestra://` ION file), `keyFields` and an optional `mapping` (source column to Creatio column). OData has no upsert by key, so each chunk does one `$filter` lookup, then a `$batch` with `PATCH` for existing records and `POST` for new ones. Rows with a missing key, an ambiguous key or a duplicate key in the same chunk are reported as failed, never written.
+- `Upsert`: takes `from` (inline rows or a `kestra://` ION file), `keyFields` and an optional `mapping` (source column to Creatio column). OData has no upsert by key, so each chunk does one `$filter` lookup, then a `$batch` with `PATCH` for existing records and `POST` for new ones. The column types are read once per run from `$metadata`, so text keys are quoted and GUID, date-time and numeric keys are not (without `$metadata`, the type is guessed from the value). Rows with a missing key, an ambiguous key or a duplicate key in the same chunk are reported as failed, never written.
 - `Create`, `Update`, `Delete`: write rows (`from`, with an `Id` per row for `Update`) or `ids` (`Delete`) through `$batch`.
 
-Write tasks share `errorMode` (`FAIL` stops at the first chunk with an error, `CONTINUE` processes everything) and `chunkSize` (at most 100, the `$batch` limit). They output the counts and `failedRows`, an ION file with each failed row, its HTTP status and its error message.
+Write tasks share `errorMode` (`FAIL` stops at the first chunk with an error, `CONTINUE` processes everything and records the rows of a chunk whose request failed as failed, except for authentication errors) and `chunkSize` (at most 100, the `$batch` limit). They output the counts and `failedRows`, an ION file with each failed row, its HTTP status and its error message.
 
 ## Triggers
 
-- `Trigger`: polls an entity every `interval` (default `PT5M`) for records whose `watermarkField` (default `ModifiedOn`) moved past the watermark stored in the namespace KV Store. The first poll only records the current time. Outputs: `rows` or `uri`, and `size`.
+- `Trigger`: polls an entity every `interval` (default `PT5M`) for records whose `watermarkField` (default `ModifiedOn`) moved past the watermark stored in the namespace KV Store. The first poll only records the current time. A poll delivers at most `maxRecords` (default 1,000); the rest comes with the next poll. Outputs: `rows` or `uri`, and `size`.

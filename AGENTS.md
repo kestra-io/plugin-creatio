@@ -19,7 +19,7 @@ Single-module plugin, package `io.kestra.plugin.creatio`. No infrastructure depe
 - `CreatioConnection` (package-private) authenticates (OAuth client credentials, or forms login with the `CRT_CSRF`/`BPMCSRF` header), sends requests with one re-auth on 401 and bounded retries on 429/503, and redacts secrets from errors. It is created per run and never kept.
 - `ODataPager` pages with `$top`/`$skip`, sorted by `Id` last, and follows `@odata.nextLink` only when present.
 - `BatchRequestBuilder` builds and parses JSON `$batch` payloads (at most 100 sub-requests); `WriteSession` tallies results and writes the failed-rows ION file.
-- `ODataFilter` builds `$filter` literals and normalizes key values; `RowSink` implements the fetch types.
+- `EdmMetadata` reads column types from `$metadata`; `ODataFilter` builds `$filter` literals from them (guessing from the value only as a fallback) and normalizes key values; `RowSink` implements the fetch types.
 - `Trigger` keeps its watermark in the namespace KV Store (key `creatio_watermark_<flowId length>_<flowId>_<triggerId>`).
 
 ### Key Plugin Classes
