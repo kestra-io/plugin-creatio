@@ -1,7 +1,7 @@
 group: io.kestra.plugin.creatio
 name: "creatio"
 title: "Creatio"
-description: "Creatio plugin for Kestra"
+description: "Read and write Creatio CRM records through the OData 4 API, or OData 3 with `odataVersion: V3`."
 body: ""
 videos: []
 createdBy: "Kestra Core Team"
